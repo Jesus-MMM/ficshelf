@@ -1,0 +1,24 @@
+name: ao3
+description: This is an unofficial API that lets you access some of AO3's (archiveofourown.org) data through dart.
+
+version: 0.0.33
+# repository: https://github.com/my_org/my_repo
+
+environment:
+  sdk: ^3.3.0
+
+# Add regular dependencies here.
+dependencies:
+  http: ^1.2.1
+  html: ^0.15.4
+  path: ^1.8.0
+  synchronized: ^3.1.0+1
+  validators: ^3.0.0
+  intl: ^0.19.0
+  dio: ^5.4.2+1
+  dio_cookie_manager: ^3.1.1
+  cookie_jar: ^4.0.8
+
+dev_dependencies:
+  lints: ^3.0.0
+  test: ^1.24.0
