@@ -209,48 +209,51 @@ class _WorkSearchTile extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  if (work.rating != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: (TextUtils.ratingColor(work.rating) ?? AppColors.primary).withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        work.rating!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: TextUtils.ratingColor(work.rating) ?? AppColors.primary,
-                          fontWeight: FontWeight.w600,
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    if (work.rating != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: (TextUtils.ratingColor(work.rating) ?? AppColors.primary).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          work.rating!,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: TextUtils.ratingColor(work.rating) ?? AppColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                  const SizedBox(width: 8),
-                  if (work.complete != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: (work.complete ? AppColors.success : AppColors.warning).withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        work.complete ? 'Complete' : 'Ongoing',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: work.complete ? AppColors.success : AppColors.warning,
-                          fontWeight: FontWeight.w600,
+                    const SizedBox(width: 8),
+                    if (work.complete != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: (work.complete ? AppColors.success : AppColors.warning).withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          work.complete ? 'Complete' : 'Ongoing',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: work.complete ? AppColors.success : AppColors.warning,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                  const Spacer(),
-                  _StatItem(icon: Icons.book, value: TextUtils.formatWordCount(work.words ?? 0)),
-                  const SizedBox(width: 8),
-                  _StatItem(icon: Icons.favorite, value: TextUtils.formatNumber(work.kudos ?? 0)),
-                  const SizedBox(width: 8),
-                  _StatItem(icon: Icons.description, value: '${work.nchapters ?? 0}'),
-                ],
+                    const SizedBox(width: 12),
+                    _StatItem(icon: Icons.book, value: TextUtils.formatWordCount(work.words ?? 0)),
+                    const SizedBox(width: 8),
+                    _StatItem(icon: Icons.favorite, value: TextUtils.formatNumber(work.kudos ?? 0)),
+                    const SizedBox(width: 8),
+                    _StatItem(icon: Icons.description, value: '${work.nchapters ?? 0}'),
+                  ],
+                ),
               ),
               if ((work.fandoms ?? []).isNotEmpty) ...[
                 const SizedBox(height: 8),

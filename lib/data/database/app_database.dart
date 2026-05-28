@@ -41,23 +41,23 @@ class AppDatabase {
   Future<void> initialize() async {
     if (_initialized) return;
 
+    final dir = await getApplicationDocumentsDirectory();
+    await Hive.initFlutter(dir.path);
+
+    Hive.registerAdapter(WorkModelAdapter());
+    Hive.registerAdapter(ChapterModelAdapter());
+    Hive.registerAdapter(UserModelAdapter());
+    Hive.registerAdapter(ReadingHistoryModelAdapter());
+    Hive.registerAdapter(SearchHistoryModelAdapter());
+    Hive.registerAdapter(BookmarkModelAdapter());
+    Hive.registerAdapter(DownloadModelAdapter());
+    Hive.registerAdapter(LibraryItemAdapter());
+    Hive.registerAdapter(AppSettingsAdapter());
+    Hive.registerAdapter(DownloadStatusAdapter());
+    Hive.registerAdapter(ShelfTypeAdapter());
+    Hive.registerAdapter(ThemeModeAdapter());
+
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      await Hive.initFlutter(dir.path);
-
-      Hive.registerAdapter(WorkModelAdapter());
-      Hive.registerAdapter(ChapterModelAdapter());
-      Hive.registerAdapter(UserModelAdapter());
-      Hive.registerAdapter(ReadingHistoryModelAdapter());
-      Hive.registerAdapter(SearchHistoryModelAdapter());
-      Hive.registerAdapter(BookmarkModelAdapter());
-      Hive.registerAdapter(DownloadModelAdapter());
-      Hive.registerAdapter(LibraryItemAdapter());
-      Hive.registerAdapter(AppSettingsAdapter());
-      Hive.registerAdapter(DownloadStatusAdapter());
-      Hive.registerAdapter(ShelfTypeAdapter());
-      Hive.registerAdapter(ThemeModeAdapter());
-
       worksBox = await Hive.openBox<WorkModel>(_worksBox);
       chaptersBox = await Hive.openBox<ChapterModel>(_chaptersBox);
       usersBox = await Hive.openBox<UserModel>(_usersBox);
@@ -67,13 +67,30 @@ class AppDatabase {
       downloadsBox = await Hive.openBox<DownloadModel>(_downloadsBox);
       libraryBox = await Hive.openBox<LibraryItem>(_libraryBox);
       settingsBox = await Hive.openBox<AppSettings>(_settingsBox);
-
-      _initialized = true;
-      debugPrint('AppDatabase initialized successfully');
     } catch (e) {
-      debugPrint('Failed to initialize database: $e');
-      rethrow;
+      debugPrint('Failed to open Hive boxes: $e, deleting corrupted data');
+      await Hive.deleteBoxFromDisk(_worksBox);
+      await Hive.deleteBoxFromDisk(_chaptersBox);
+      await Hive.deleteBoxFromDisk(_usersBox);
+      await Hive.deleteBoxFromDisk(_readingHistoryBox);
+      await Hive.deleteBoxFromDisk(_searchHistoryBox);
+      await Hive.deleteBoxFromDisk(_bookmarksBox);
+      await Hive.deleteBoxFromDisk(_downloadsBox);
+      await Hive.deleteBoxFromDisk(_libraryBox);
+      await Hive.deleteBoxFromDisk(_settingsBox);
+      worksBox = await Hive.openBox<WorkModel>(_worksBox);
+      chaptersBox = await Hive.openBox<ChapterModel>(_chaptersBox);
+      usersBox = await Hive.openBox<UserModel>(_usersBox);
+      readingHistoryBox = await Hive.openBox<ReadingHistoryModel>(_readingHistoryBox);
+      searchHistoryBox = await Hive.openBox<SearchHistoryModel>(_searchHistoryBox);
+      bookmarksBox = await Hive.openBox<BookmarkModel>(_bookmarksBox);
+      downloadsBox = await Hive.openBox<DownloadModel>(_downloadsBox);
+      libraryBox = await Hive.openBox<LibraryItem>(_libraryBox);
+      settingsBox = await Hive.openBox<AppSettings>(_settingsBox);
     }
+
+    _initialized = true;
+    debugPrint('AppDatabase initialized successfully');
   }
 
   Map<String, dynamic> getStats() {

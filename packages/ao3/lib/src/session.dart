@@ -49,7 +49,7 @@ class GuestSession {
           headers: headers,
           followRedirects: followRedirects,
           responseType: responseType,
-          validateStatus: (status) => status! < 500,
+          validateStatus: (_) => true,
         ));
     // Requester requester = Requester(-1, 60, session: session);
     // Response req = await requester.request(url, headers: headers);
@@ -78,9 +78,7 @@ class GuestSession {
       options: Options(
           headers: headers,
           followRedirects: followRedirects,
-          validateStatus: (status) {
-            return status! < 500;
-          }),
+          validateStatus: (_) => true),
     );
     if (res.statusCode == 429) {
       throw utils.HTTPError(
@@ -103,9 +101,7 @@ class GuestSession {
       options: Options(
           headers: headers,
           followRedirects: followRedirects,
-          validateStatus: (status) {
-            return status! < 500;
-          }),
+          validateStatus: (_) => true),
     );
     if (res.statusCode == 429) {
       throw utils.HTTPError(

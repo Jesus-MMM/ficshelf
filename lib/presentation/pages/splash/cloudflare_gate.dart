@@ -17,6 +17,11 @@ class CloudflareGatePage extends ConsumerStatefulWidget {
 class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   bool _ready = false;
   bool _timeout = false;
+  bool _manualDone = false;
+  String _statusText = 'Loading AO3...';
+  int _cookiesFound = 0;
+  Timer? _pollTimer;
+  inapp.InAppWebViewController? _controller;
 
   static const _targetUrl = 'https://archiveofourown.org/';
 
@@ -24,134 +29,241 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   void initState() {
     super.initState();
     _startPolling();
-    Timer(const Duration(seconds: 25), () {
+  }
+
+  void _startPolling() {
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 800), (_) => _pollCookie());
+    Timer(const Duration(seconds: 60), () {
       if (mounted && !_ready) {
         setState(() => _timeout = true);
-        dev.log('[CF Gate] Timeout 25s', name: 'ao3.debug');
+        _pollTimer?.cancel();
+        dev.log('[CF Gate] Timeout 60s', name: 'ao3.debug');
       }
     });
   }
 
-  void _startPolling() {
-    Future.delayed(const Duration(seconds: 2), _pollCookie);
+  Future<String?> _getCookieString() async {
+    if (_controller == null) return null;
+    try {
+      final result = await _controller!.evaluateJavascript(
+        source: 'document.cookie',
+      );
+      return result?.toString();
+    } catch (e) {
+      dev.log('[CF Gate] JS eval error: $e', name: 'ao3.debug');
+      return null;
+    }
   }
 
-  Future<void> _pollCookie() async {
-    for (int i = 0; i < 60; i++) {
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (!mounted || _ready) return;
-      try {
-        final raw = await inapp.CookieManager.instance().getCookies(
-          url: inapp.WebUri(_targetUrl),
-        );
-        if (raw.any((c) => c.name == 'cf_clearance')) {
-          dev.log('[CF Gate] cf_clearance after ${(i + 2) * 500}ms',
-              name: 'ao3.debug');
-          await _injectCookies(raw);
-          if (mounted) {
-            setState(() => _ready = true);
-            await Future.delayed(const Duration(milliseconds: 400));
-            if (mounted) context.go('/home');
-          }
-          return;
-        }
-      } catch (e) {
-        dev.log('[CF Gate] Poll: $e', name: 'ao3.debug');
+  bool _hasCfClearance(String? cookieString) {
+    if (cookieString == null || cookieString.isEmpty) return false;
+    final cookies = cookieString.split(';');
+    for (final c in cookies) {
+      final trimmed = c.trim();
+      if (trimmed.startsWith('cf_clearance=')) return true;
+    }
+    return false;
+  }
+
+  void _parseAndLogCookies(String? cookieString) {
+    if (cookieString == null || cookieString.isEmpty) {
+      if (mounted) setState(() => _cookiesFound = 0);
+      return;
+    }
+    final cookies = cookieString.split(';');
+    if (mounted) setState(() => _cookiesFound = cookies.length);
+    for (final c in cookies) {
+      final trimmed = c.trim();
+      final eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        final name = trimmed.substring(0, eq);
+        final value = trimmed.substring(eq + 1);
+        dev.log('[CF Gate] Cookie: $name=${value.substring(0, value.length.clamp(0, 20))}',
+            name: 'ao3.debug');
       }
     }
-    if (mounted && !_ready) {
-      setState(() => _timeout = true);
-    }
   }
 
-  Future<void> _injectCookies(List<inapp.Cookie> raw) async {
+  Future<void> _injectCookiesFromJs(String? cookieString) async {
+    if (cookieString == null || cookieString.isEmpty) return;
     try {
       final ds = ref.read(ao3RemoteDataSourceProvider);
       final jar = ds.session?.cookieJar;
       if (jar == null) return;
       final uri = Uri.parse(_targetUrl);
-      final cookies = raw.map((c) => Cookie(c.name, c.value?.toString() ?? '')
-        ..domain = c.domain
-        ..path = c.path ?? '/'
-        ..secure = c.isSecure ?? false
-        ..httpOnly = c.isHttpOnly ?? false).toList();
-      jar.saveFromResponse(uri, cookies);
-      dev.log('[CF Gate] ${cookies.length} cookies injected', name: 'ao3.debug');
+      final cookies = cookieString.split(';').map((c) {
+        final trimmed = c.trim();
+        final eq = trimmed.indexOf('=');
+        if (eq <= 0) return null;
+        final name = trimmed.substring(0, eq);
+        final value = trimmed.substring(eq + 1);
+        return Cookie(name, value)
+          ..domain = '.archiveofourown.org'
+          ..path = '/';
+      }).whereType<Cookie>().toList();
+      if (cookies.isNotEmpty) {
+        jar.saveFromResponse(uri, cookies);
+        dev.log('[CF Gate] ${cookies.length} cookies injected from JS', name: 'ao3.debug');
+      }
     } catch (e) {
       dev.log('[CF Gate] Inject error: $e', name: 'ao3.debug');
     }
   }
 
+  Future<void> _pollCookie() async {
+    if (!mounted || _ready || _manualDone) return;
+    try {
+      final cookieString = await _getCookieString();
+      if (mounted) {
+        _parseAndLogCookies(cookieString);
+      }
+      if (_hasCfClearance(cookieString)) {
+        dev.log('[CF Gate] cf_clearance found!', name: 'ao3.debug');
+        await _injectCookiesFromJs(cookieString);
+        if (mounted) {
+          setState(() => _ready = true);
+          _pollTimer?.cancel();
+          await Future.delayed(const Duration(milliseconds: 600));
+          if (mounted) context.go('/home');
+        }
+        return;
+      }
+    } catch (e) {
+      dev.log('[CF Gate] Poll: $e', name: 'ao3.debug');
+    }
+  }
+
+  Future<void> _injectCurrentCookies() async {
+    final cookieString = await _getCookieString();
+    await _injectCookiesFromJs(cookieString);
+  }
+
+  Future<void> _manualCheck() async {
+    setState(() => _manualDone = true);
+    try {
+      final cookieString = await _getCookieString();
+      dev.log('[CF Gate] Manual check cookies: $cookieString', name: 'ao3.debug');
+      await _injectCookiesFromJs(cookieString);
+      if (_hasCfClearance(cookieString)) {
+        if (mounted) {
+          setState(() => _ready = true);
+          await Future.delayed(const Duration(milliseconds: 600));
+          if (mounted) context.go('/home');
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _manualDone = false;
+          _statusText = 'Still no cf_clearance cookie. Make sure the challenge is solved.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _manualDone = false;
+          _statusText = 'Error: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Stack(
-        children: [
-          inapp.InAppWebView(
-            initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_targetUrl)),
-            initialSettings: inapp.InAppWebViewSettings(
-              javaScriptEnabled: true,
-              domStorageEnabled: true,
-              useWideViewPort: false,
-              useShouldOverrideUrlLoading: false,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: inapp.InAppWebView(
+                initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_targetUrl)),
+                initialSettings: inapp.InAppWebViewSettings(
+                  javaScriptEnabled: true,
+                  domStorageEnabled: true,
+                  useWideViewPort: false,
+                  useShouldOverrideUrlLoading: false,
+                ),
+                onWebViewCreated: (ctrl) {
+                  _controller = ctrl;
+                },
+                onLoadStop: (ctrl, url) {
+                  dev.log('[CF Gate] Loaded: $url', name: 'ao3.debug');
+                },
+              ),
             ),
-            onLoadStop: (ctrl, url) {
-              dev.log('[CF Gate] Loaded: $url', name: 'ao3.debug');
-            },
-          ),
-          Container(
-            color: Colors.black.withValues(alpha: 0.85),
-            child: Center(
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 8, offset: const Offset(0, -2))],
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 80, height: 80,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(20),
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                  if (_ready)
+                    const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.check_circle, color: Colors.green, size: 20),
+                        SizedBox(width: 8),
+                        Text('Connected! Entering app...', style: TextStyle(fontWeight: FontWeight.w600)),
+                      ],
+                    )
+                  else ...[
+                    Row(
+                      children: [
+                        if (!_timeout && !_manualDone)
+                          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                        if (!_timeout && !_manualDone) const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _timeout
+                                ? 'Cloudflare challenge not detected. Try refreshing the page.'
+                                : _statusText,
+                            style: TextStyle(color: _timeout ? Colors.orange : null, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_cookiesFound > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('Cookies: $_cookiesFound found (polling for cf_clearance...)',
+                            style: TextStyle(fontSize: 11, color: Colors.grey[600])),
                       ),
-                    ),
-                    child: const Icon(Icons.shield_outlined, size: 40, color: Colors.white),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    _ready ? 'Connected!' : _timeout ? 'Connection timed out' : 'Verifying connection to AO3...',
-                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 12),
-                  if (!_ready && !_timeout) ...[
-                    const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
-                    const SizedBox(height: 16),
-                    Text(
-                      'This should take a few seconds...',
-                      style: TextStyle(color: Colors.grey[400], fontSize: 14),
-                    ),
-                  ],
-                  if (_timeout) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Could not bypass Cloudflare.\nSome features may not work correctly.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey[400], fontSize: 14),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () => context.go('/home'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF6366F1),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
-                      ),
-                      child: const Text('Continue Anyway'),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        TextButton.icon(
+                          onPressed: _manualDone ? null : _manualCheck,
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: const Text('Check Now'),
+                        ),
+                        const SizedBox(width: 16),
+                        TextButton.icon(
+                          onPressed: () async {
+                            await _injectCurrentCookies();
+                            if (mounted) context.go('/home');
+                          },
+                          icon: const Icon(Icons.arrow_forward, size: 18),
+                          label: const Text('Skip & Continue'),
+                        ),
+                      ],
                     ),
                   ],
                 ],
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

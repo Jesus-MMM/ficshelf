@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/entities/chapter_entity.dart';
+import '../../domain/entities/work_entity.dart';
+import '../../core/errors/result.dart';
 import '../providers/work_provider.dart';
 
 class ReaderState {
@@ -10,6 +12,7 @@ class ReaderState {
   final double scrollPosition;
   final bool isLoading;
   final bool showSettings;
+  final String? error;
 
   const ReaderState({
     required this.workId,
@@ -19,6 +22,7 @@ class ReaderState {
     this.scrollPosition = 0,
     this.isLoading = false,
     this.showSettings = false,
+    this.error,
   });
 
   ReaderState copyWith({
@@ -29,6 +33,8 @@ class ReaderState {
     double? scrollPosition,
     bool? isLoading,
     bool? showSettings,
+    bool clearError = false,
+    String? error,
   }) =>
       ReaderState(
         workId: workId ?? this.workId,
@@ -38,6 +44,7 @@ class ReaderState {
         scrollPosition: scrollPosition ?? this.scrollPosition,
         isLoading: isLoading ?? this.isLoading,
         showSettings: showSettings ?? this.showSettings,
+        error: clearError ? null : (error ?? this.error),
       );
 }
 
@@ -53,13 +60,35 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
   ReaderNotifier(this._ref, int workId) : super(ReaderState(workId: workId));
 
   Future<void> loadChapter(int chapterNumber) async {
-    state = state.copyWith(isLoading: true, currentChapter: chapterNumber);
+    state = state.copyWith(isLoading: true, currentChapter: chapterNumber, clearError: true);
     final repo = _ref.read(workRepositoryProvider);
-    final result = await repo.getChapter(state.workId, chapterNumber);
-    result.when(
-      (_) => state = state.copyWith(isLoading: false),
-      (_) => state = state.copyWith(isLoading: false),
-    );
+    final chapterResult = await repo.getChapter(state.workId, chapterNumber);
+    if (chapterResult is Success<ChapterEntity>) {
+      final chapter = chapterResult.data;
+      final newChapters = List<AsyncValue<ChapterEntity>>.from(state.chapters);
+      final existingIdx = newChapters.indexWhere(
+        (c) => c.valueOrNull?.number == chapterNumber,
+      );
+      final entry = AsyncValue.data(chapter);
+      if (existingIdx >= 0) {
+        newChapters[existingIdx] = entry;
+      } else {
+        newChapters.add(entry);
+      }
+      final workResult = await repo.getWork(state.workId);
+      final totalChapters = workResult is Success<WorkEntity>
+          ? workResult.data.nchapters
+          : state.totalChapters;
+      state = state.copyWith(
+        isLoading: false,
+        chapters: newChapters,
+        totalChapters: totalChapters,
+        clearError: true,
+      );
+    } else {
+      final errMsg = (chapterResult as Failure).error.message;
+      state = state.copyWith(isLoading: false, error: errMsg);
+    }
   }
 
   void nextChapter() {

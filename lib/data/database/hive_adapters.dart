@@ -16,7 +16,8 @@ class WorkModelAdapter extends TypeAdapter<WorkModel> {
 
   @override
   WorkModel read(BinaryReader reader) {
-    return WorkModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return WorkModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -31,7 +32,8 @@ class ChapterModelAdapter extends TypeAdapter<ChapterModel> {
 
   @override
   ChapterModel read(BinaryReader reader) {
-    return ChapterModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return ChapterModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -46,7 +48,8 @@ class UserModelAdapter extends TypeAdapter<UserModel> {
 
   @override
   UserModel read(BinaryReader reader) {
-    return UserModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return UserModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -61,7 +64,8 @@ class ReadingHistoryModelAdapter extends TypeAdapter<ReadingHistoryModel> {
 
   @override
   ReadingHistoryModel read(BinaryReader reader) {
-    return ReadingHistoryModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return ReadingHistoryModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -76,7 +80,8 @@ class SearchHistoryModelAdapter extends TypeAdapter<SearchHistoryModel> {
 
   @override
   SearchHistoryModel read(BinaryReader reader) {
-    return SearchHistoryModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return SearchHistoryModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -91,7 +96,8 @@ class BookmarkModelAdapter extends TypeAdapter<BookmarkModel> {
 
   @override
   BookmarkModel read(BinaryReader reader) {
-    return BookmarkModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return BookmarkModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -106,7 +112,8 @@ class DownloadModelAdapter extends TypeAdapter<DownloadModel> {
 
   @override
   DownloadModel read(BinaryReader reader) {
-    return DownloadModel.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return DownloadModel.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -121,7 +128,8 @@ class LibraryItemAdapter extends TypeAdapter<LibraryItem> {
 
   @override
   LibraryItem read(BinaryReader reader) {
-    return LibraryItem.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return LibraryItem.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override
@@ -136,7 +144,8 @@ class AppSettingsAdapter extends TypeAdapter<AppSettings> {
 
   @override
   AppSettings read(BinaryReader reader) {
-    return AppSettings.fromJson(reader.read() as Map<String, dynamic>);
+    final data = reader.read();
+    return AppSettings.fromJson(Map<String, dynamic>.from(data));
   }
 
   @override

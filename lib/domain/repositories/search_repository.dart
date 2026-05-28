@@ -48,7 +48,7 @@ class SearchFilters {
     this.maxBookmarks,
     this.minComments,
     this.maxComments,
-    this.sortColumn = 'kudos',
+    this.sortColumn = 'kudos_count',
     this.sortDirection = 'desc',
     this.page = 1,
   });

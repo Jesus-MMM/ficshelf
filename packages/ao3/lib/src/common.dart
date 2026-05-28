@@ -157,21 +157,24 @@ Work getWorkFromBanner(dynamic work,{GuestSession? session}) {
 
   }
 
-  DateTime? dateUpdated;
+  DateTime? workDate;
   DateFormat dateFormat = DateFormat("d MMM yyyy", "en_US");
 
   final dateElement = work.querySelector('p.datetime');
   if (dateElement != null) {
-    dateUpdated = dateFormat.parse(dateElement.text);
+    workDate = dateFormat.parse(dateElement.text);
   }
 
   newWork.authors = authors;
   newWork.bookmarks = bookmarks ?? 0;
-  newWork.categories = categories!;
+  newWork.categories = categories ?? [];
   newWork.nchapters = chapters ?? 1;
   newWork.characters = characters;
   newWork.complete = complete;
-  newWork.dateUpdated = dateUpdated!;
+  if (workDate != null) {
+    newWork.dateUpdated = workDate;
+    newWork.datePublished = workDate;
+  }
   newWork.expectedChapters = expectedChapters ?? chapters ?? 1;
   newWork.fandoms = fandoms;
   newWork.hits = hits ?? 0;

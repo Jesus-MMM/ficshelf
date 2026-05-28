@@ -18,6 +18,7 @@ class Requester {
   }
 
   Future<Response> request(String url, {Map<String, dynamic>? headers, bool followRedirects=true, GuestSession? session}) async {
+    final opts = Options(headers: headers, followRedirects: followRedirects, validateStatus: (_) => true);
     if (_rqtw != -1) {
       if (_requests.length >= _rqtw) {
         while (_requests.isNotEmpty) {
@@ -41,7 +42,7 @@ class Requester {
       }
       total++;
     }
-    var res = await (session?.get(url, headers: headers, followRedirects: followRedirects) ?? dio.get(url, options: Options(headers: headers, followRedirects: followRedirects)));
+    var res = await (session?.get(url, headers: headers, followRedirects: followRedirects) ?? dio.get(url, options: opts));
     return res;
   }
 

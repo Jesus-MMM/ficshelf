@@ -48,6 +48,7 @@ Future<Document> search(
   String characters,
   String relationships,
   String tags,
+  Future<String> Function(String url)? fetchHtml,
 ) async {
   var query = Query();
   query.addField("work_search[query]=${anyField != '' ? anyField : ' '}");
@@ -117,6 +118,21 @@ Future<Document> search(
 
   var url = "https://archiveofourown.org/works/search?${query.string}";
 
+  if (fetchHtml != null) {
+    print('[AO3 Search] Using custom fetchHtml for URL: $url');
+    var body = await fetchHtml(url);
+    if (body.startsWith('__FETCH_ERROR__:')) {
+      throw Exception('Search fetch failed: $body');
+    }
+    if (body.contains('cf-browser-verification') || body.contains('challenge-platform')) {
+      print('[AO3 Search] CLOUDFLARE DETECTED via fetchHtml.');
+      throw Exception('Cloudflare challenge detected. Open AO3 in your browser first.');
+    }
+    print('[AO3 Search] fetchHtml OK. Body length: ${body.length}');
+    var soup = parse(body);
+    return soup;
+  }
+
   Response req;
   if (session == null) {
     req = await requester.request(url);
@@ -126,10 +142,18 @@ Future<Document> search(
   if (req.statusCode == 429) {
     throw HTTPError("We are being rate-limited. Try again in a while or reduce the number of requests");
   }
+  if (req.statusCode == 525 || req.statusCode == 403 || req.statusCode == 503) {
+    var bodyPreview = (req.data as String?).toString();
+    print('[AO3 Search] Cloudflare error ${req.statusCode}. Body preview: ${bodyPreview.length > 500 ? bodyPreview.substring(0, 500) : bodyPreview}');
+    throw Exception('Cloudflare blocked the request (status ${req.statusCode}). Complete the Cloudflare challenge and try again.');
+  }
   var body = req.data as String;
   if (body.contains('cf-browser-verification') || body.contains('challenge-platform')) {
+    print('[AO3 Search] CLOUDFLARE DETECTED. First 1500 chars of HTML:');
+    print(body.substring(0, body.length < 1500 ? body.length : 1500));
     throw Exception('Cloudflare challenge detected. Open AO3 in your browser first.');
   }
+  print('[AO3 Search] No Cloudflare. First 500 chars: ${body.substring(0, body.length < 500 ? body.length : 500)}');
   var soup = parse(body);
   return soup;
 }
@@ -158,6 +182,7 @@ class Search {
   String relationships;
   String tags;
   GuestSession? session;
+  Future<String> Function(String url)? fetchHtml;
 
   late List<Work> results;
 
@@ -187,6 +212,7 @@ class Search {
     this.relationships = "",
     this.tags = "",
     this.session,
+    this.fetchHtml,
   }) {
     results = [];
     pages = 0;
@@ -218,6 +244,7 @@ class Search {
       characters,
       relationships,
       tags,
+      fetchHtml,
     );
 
     var results = soup.querySelector("ol.work.index.group");
@@ -230,6 +257,12 @@ class Search {
       }
       results = soup.querySelector("ol.group.index");
       if (results == null) {
+        final title = soup.querySelector("title");
+        final bodyEl = soup.querySelector("body");
+        final bodyText = bodyEl?.text;
+        print('[AO3 Search] No results list found. Dumping page title + first 800 chars:');
+        print('Title: ${title?.text ?? "N/A"}');
+        print('Body start: ${bodyText != null ? (bodyText.length > 800 ? bodyText.substring(0, 800) : bodyText) : "N/A"}');
         this.results = [];
         totalResults = 0;
         pages = 0;

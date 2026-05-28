@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/constants/ui_constants.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/settings_entity.dart';
 import '../../providers/reader_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/webview_provider.dart';
+import '../../providers/database_provider.dart';
 
 class ReaderPage extends ConsumerStatefulWidget {
   final int workId;
@@ -27,7 +30,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   @override
   void initState() {
     super.initState();
-    ref.read(readerProvider(widget.workId).notifier).loadChapter(widget.initialChapter);
+    Future(() => ref.read(readerProvider(widget.workId).notifier).loadChapter(widget.initialChapter));
     _scrollCtrl.addListener(_onScroll);
   }
 
@@ -37,6 +40,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     _scrollCtrl.dispose();
     _uiTimer?.cancel();
     super.dispose();
+  }
+
+  void _onWebViewCreated(InAppWebViewController controller) {
+    final service = ref.read(webViewServiceProvider);
+    service.attachController(controller);
+    final ds = ref.read(ao3RemoteDataSourceProvider);
+    ds.attachWebView(service);
+    controller.loadUrl(urlRequest: URLRequest(url: WebUri('https://archiveofourown.org/')));
   }
 
   void _onScroll() {
@@ -72,7 +83,36 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 Expanded(
                   child: readerState.isLoading
                       ? const Center(child: CircularProgressIndicator())
-                      : ListView(
+                      : readerState.error != null
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.error_outline, size: 48,
+                                        color: _getReaderTextColor(settings).withValues(alpha: 0.5)),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      readerState.error!,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _getReaderTextColor(settings).withValues(alpha: 0.7),
+                                        fontSize: settings.readerFontSize,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 24),
+                                    OutlinedButton.icon(
+                                      onPressed: () => ref.read(readerProvider(widget.workId).notifier)
+                                          .loadChapter(readerState.currentChapter),
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text('Retry'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : ListView(
                           controller: _scrollCtrl,
                           padding: EdgeInsets.symmetric(
                             horizontal: settings.readerMargin,
@@ -169,6 +209,28 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   child: Container(width: 60, color: Colors.transparent),
                 ),
               ),
+            Positioned(
+              left: -1,
+              top: -1,
+              child: SizedBox(
+                width: 1,
+                height: 1,
+                child: Opacity(
+                  opacity: 0,
+                  child: InAppWebView(
+                    initialUrlRequest: URLRequest(url: WebUri('about:blank')),
+                    initialSettings: InAppWebViewSettings(
+                      javaScriptEnabled: true,
+                      domStorageEnabled: true,
+                    ),
+                    onWebViewCreated: _onWebViewCreated,
+                    onLoadStop: (controller, url) {
+                      ref.read(webViewServiceProvider).onPageLoadStop();
+                    },
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),

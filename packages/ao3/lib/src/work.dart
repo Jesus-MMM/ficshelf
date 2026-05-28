@@ -24,6 +24,7 @@ class Work {
   int? _nchapters;
   List<String>? _characters;
   bool? _complete;
+  DateTime? _datePublished;
   DateTime? _dateUpdated;
   int? _expectedChapters;
   List<String>? _fandoms;
@@ -219,7 +220,13 @@ class Work {
   }
 
   DateTime get datePublished {
-    final document = _soup!;
+    if (_datePublished != null) {
+      return _datePublished!;
+    }
+    final document = _soup;
+    if (document == null) {
+      throw Exception("Work not loaded");
+    }
     final dp = document.querySelector("dd.published")?.text;
     if (dp == null) {
       throw Exception("Couldn't find the publish date");
@@ -227,16 +234,24 @@ class Work {
     return DateTime.parse(dp);
   }
 
+  set datePublished(DateTime? datePublished) {
+    _datePublished = datePublished;
+  }
+
   DateTime get dateUpdated {
     if (_dateUpdated != null) {
       return _dateUpdated!;
     }
-    final document = _soup!;
+    final document = _soup;
+    if (document == null) {
+      throw Exception("Work not loaded");
+    }
     final update = document.querySelector("dd.status");
     if (update == null) {
       return datePublished;
     }
-    return DateTime.parse(update.text.split("-").join());
+    final raw = update.text.replaceAll("-", "");
+    return DateTime.tryParse(raw) ?? datePublished;
   }
 
   set dateUpdated(DateTime dateUpdated) {
@@ -824,7 +839,6 @@ bool get isBookmarked {
   }
 
   void loadChapters() {
-    chapters.clear();
     final chaptersDiv = _soup!.querySelector("#chapters");
     if (chaptersDiv == null) {
       return;
@@ -846,25 +860,29 @@ bool get isBookmarked {
         }
         final id = int.parse(
             title.querySelector("a")!.attributes["href"]!.split("/").last);
+        chapters.removeWhere((c) => c.id == id);
         final c = Chapter(id, this, session: _session, load: false);
-        // Convert outerHtml to Document and store it in _soup
         c.soup = Document.html(chapter.outerHtml);
         chapters.add(c);
       }
     } else {
+      chapters.removeWhere((c) => c.id == null);
       final c = Chapter(null, this, session: _session, load: false);
       c.soup = Document.html(chaptersDiv.outerHtml);
       chapters.add(c);
     }
   }
 
-  Future<void> reload({bool shouldLoadChapters = true}) async {
-    Requester requester = Requester(-1, 60);
-    final url =
-        "https://archiveofourown.org/works/$id?view_adult=true";
-    Response req = await requester.request(url, session: _session);
-
-    _soup = parse(req.data);
+  Future<void> reload({bool shouldLoadChapters = true, String? html}) async {
+    if (html != null) {
+      _soup = parse(html);
+    } else {
+      Requester requester = Requester(-1, 60);
+      final url =
+          "https://archiveofourown.org/works/$id?view_adult=true";
+      Response req = await requester.request(url, session: _session);
+      _soup = parse(req.data);
+    }
     heading = _soup!.querySelector("h2.heading")?.text;
     if (heading?.contains("Error 404") ?? false) {
       throw utils.InvalidIdError("Cannot find work");

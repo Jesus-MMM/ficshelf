@@ -1,13 +1,30 @@
 import 'dart:developer' as dev;
 import 'dart:typed_data';
 import 'package:ao3/ao3.dart' as ao3;
+import 'package:html/parser.dart' show parse;
 import '../../models/work_model.dart';
 import '../../models/chapter_model.dart';
 import '../../../core/errors/exceptions.dart';
+import '../../../core/services/webview_service.dart';
 
 class Ao3RemoteDataSource {
   ao3.GuestSession? _session;
   ao3.Session? _authSession;
+  WebViewService? _webViewService;
+
+  WorkModel? _cachedWork;
+  int? _cachedWorkId;
+
+  WebViewService? get webViewService => _webViewService;
+
+  void attachWebView(WebViewService service) {
+    _webViewService = service;
+  }
+
+  void invalidateCache() {
+    _cachedWork = null;
+    _cachedWorkId = null;
+  }
 
   bool get isAuthenticated => _authSession?.isAuthed ?? false;
   String? get currentUsername => _authSession?.username;
@@ -40,39 +57,173 @@ class Ao3RemoteDataSource {
   }
 
   Future<WorkModel> fetchWork(int workId) async {
-    try {
-      final work = ao3.Work(workId, session: session);
-      await work.reload();
-      return _mapWorkToModel(work);
-    } catch (e) {
-      throw NetworkException('Failed to fetch work $workId: $e', code: 'FETCH_WORK_ERROR');
+    if (_cachedWorkId == workId && _cachedWork != null) {
+      dev.log('[AO3 Datasource] Returning cached work: $workId', name: 'ao3.debug');
+      return _cachedWork!;
     }
+    try {
+      _cachedWork = await _fetchWorkViaDio(workId);
+    } catch (e) {
+      dev.log('[AO3 Datasource] Dio fetchWork failed: $e, trying WebView', name: 'ao3.debug');
+      _cachedWork = await _fetchWorkViaWebView(workId);
+    }
+    _cachedWorkId = workId;
+    return _cachedWork!;
+  }
+
+  Future<WorkModel> _fetchWorkViaDio(int workId) async {
+    final work = ao3.Work(workId, session: session);
+    await work.reload();
+    return _mapWorkToModel(work);
+  }
+
+  Future<WorkModel> _fetchWorkViaWebView(int workId) async {
+    if (_webViewService == null) {
+      throw NetworkException('WebView not available for fallback', code: 'FETCH_WORK_ERROR');
+    }
+    final url = 'https://archiveofourown.org/works/$workId?view_adult=true';
+    final html = await _webViewService!.fetchHtml(url, diagnostics: false);
+    final work = ao3.Work(workId, session: session);
+    await work.reload(html: html);
+    return _mapWorkToModel(work);
   }
 
   Future<ChapterModel> fetchChapter(int workId, int chapterNumber) async {
     try {
-      final work = ao3.Work(workId, session: session);
-      await work.reload();
-      final chapter = await work.getChapter(chapterNumber);
-      return ChapterModel(
-        id: chapter.id,
-        workId: workId,
-        number: chapter.number,
-        title: chapter.title,
-        text: chapter.text,
-        summary: chapter.summary,
-        startNotes: chapter.startNotes,
-        endNotes: chapter.endNotes,
-        words: chapter.words,
-        url: chapter.url,
-        loaded: chapter.loaded,
-      );
+      return await _fetchChapterViaDio(workId, chapterNumber);
     } catch (e) {
+      dev.log('[AO3 Datasource] Dio fetchChapter failed: $e, trying WebView', name: 'ao3.debug');
+      return await _fetchChapterViaWebView(workId, chapterNumber);
+    }
+  }
+
+  Future<ChapterModel> _fetchChapterViaDio(int workId, int chapterNumber) async {
+    final requester = ao3.Requester(-1, 60);
+    final workUrl = 'https://archiveofourown.org/works/$workId?view_adult=true';
+    final response = await requester.request(workUrl, session: session);
+    final soup = parse(response.data);
+
+    final heading = soup.querySelector('h2.heading')?.text;
+    if (heading?.contains('Error 404') ?? false) {
+      throw NetworkException('Work $workId not found', code: 'WORK_NOT_FOUND');
+    }
+
+    final options = soup.querySelectorAll('.chapter select[name="selected_id"] option');
+    if (options.isEmpty) {
+      final article = soup.querySelector("div[role='article']");
+      if (article != null) {
+        return ChapterModel(
+          workId: workId,
+          number: 1,
+          title: 'Chapter 1',
+          text: article.innerHtml,
+          loaded: true,
+        );
+      }
       throw NetworkException(
-        'Failed to fetch chapter $chapterNumber of work $workId: $e',
+        'Chapter $chapterNumber not found for work $workId',
         code: 'FETCH_CHAPTER_ERROR',
       );
     }
+
+    String? chapterId;
+    for (int i = 0; i < options.length; i++) {
+      if (i + 1 == chapterNumber) {
+        chapterId = options[i].attributes['value'];
+        break;
+      }
+    }
+    if (chapterId == null) {
+      throw NetworkException(
+        'Chapter $chapterNumber not found for work $workId',
+        code: 'FETCH_CHAPTER_ERROR',
+      );
+    }
+
+    final chapterUrl = 'https://archiveofourown.org/works/$workId/chapters/$chapterId?view_adult=true';
+    final chapterResponse = await requester.request(chapterUrl, session: session);
+    final chapterSoup = parse(chapterResponse.data);
+
+    final article = chapterSoup.querySelector("div[role='article']");
+    final chapterText = article?.innerHtml ?? chapterSoup.body?.innerHtml ?? '';
+    if (article == null) {
+      dev.log('[AO3 Datasource] No article found on chapter page, using body fallback', name: 'ao3.debug');
+    }
+
+    final titleEl = chapterSoup.querySelector("h3.title a");
+    final chapterTitle = titleEl?.text.trim();
+
+    return ChapterModel(
+      id: int.tryParse(chapterId),
+      workId: workId,
+      number: chapterNumber,
+      title: chapterTitle ?? 'Chapter $chapterNumber',
+      text: chapterText,
+      loaded: true,
+    );
+  }
+
+  Future<ChapterModel> _fetchChapterViaWebView(int workId, int chapterNumber) async {
+    if (_webViewService == null) {
+      throw NetworkException('WebView not available for fallback', code: 'FETCH_CHAPTER_ERROR');
+    }
+
+    // Navigate to the work page to get chapter IDs
+    final workUrl = 'https://archiveofourown.org/works/$workId?view_adult=true';
+    final workHtml = await _webViewService!.fetchHtml(workUrl, diagnostics: false);
+    final soup = parse(workHtml);
+
+    // Extract chapter ID from the selector
+    final options = soup.querySelectorAll('.chapter select[name="selected_id"] option');
+    String? chapterId;
+    for (var i = 0; i < options.length; i++) {
+      if (i + 1 == chapterNumber) {
+        chapterId = options[i].attributes['value'];
+        break;
+      }
+    }
+
+    if (chapterId == null) {
+      // If no chapter selector found, try to read article from work page (oneshot)
+      final article = soup.querySelector("div[role='article']");
+      if (article != null) {
+        final titleEl = soup.querySelector("h3.title a");
+        final chapterTitle = titleEl?.text.trim();
+        return ChapterModel(
+          workId: workId,
+          number: 1,
+          title: chapterTitle ?? 'Chapter 1',
+          text: article.innerHtml,
+          loaded: true,
+        );
+      }
+      throw NetworkException(
+        'Chapter $chapterNumber not found for work $workId',
+        code: 'FETCH_CHAPTER_ERROR',
+      );
+    }
+
+    // Navigate to the specific chapter page (always, even for chapter 1)
+    final chapterUrl = 'https://archiveofourown.org/works/$workId/chapters/$chapterId?view_adult=true';
+    final chapterHtml = await _webViewService!.fetchHtml(chapterUrl, diagnostics: false);
+    final chapterSoup = parse(chapterHtml);
+    final article = chapterSoup.querySelector("div[role='article']");
+    final chapterText = article?.innerHtml ?? chapterSoup.body?.innerHtml ?? '';
+    if (article == null) {
+      dev.log('[AO3 Datasource] No article found on chapter page, using body fallback', name: 'ao3.debug');
+    }
+
+    final titleEl = chapterSoup.querySelector("h3.title a");
+    final chapterTitle = titleEl?.text.trim();
+
+    return ChapterModel(
+      id: int.tryParse(chapterId),
+      workId: workId,
+      number: chapterNumber,
+      title: chapterTitle ?? 'Chapter $chapterNumber',
+      text: chapterText,
+      loaded: true,
+    );
   }
 
   Future<Map<String, dynamic>> searchWorks({
@@ -96,7 +247,7 @@ class Ao3RemoteDataSource {
     int? maxBookmarks,
     int? minComments,
     int? maxComments,
-    String sortColumn = 'kudos',
+    String sortColumn = 'kudos_count',
     String sortDirection = 'desc',
     int page = 1,
   }) async {
@@ -144,6 +295,9 @@ class Ao3RemoteDataSource {
         relationships: relationships ?? '',
         tags: tags ?? '',
         session: session,
+        fetchHtml: _webViewService != null && _webViewService!.isAvailable
+            ? (url) => _webViewService!.fetchHtml(url)
+            : null,
       );
       await search.update();
       dev.log('[AO3 Search] Response: totalResults=${search.totalResults}, '
@@ -160,8 +314,9 @@ class Ao3RemoteDataSource {
     } catch (e) {
       final msg = e.toString().contains('No results found')
           ? 'No results found'
-          : e.toString().contains('cf-browser-verification')
-              ? 'AO3 blocked the request. Please open archiveofourown.org in your browser once, then search again.'
+          : e.toString().contains('cf-browser-verification') ||
+                  e.toString().contains('525')
+              ? 'AO3 blocked the request. Complete the Cloudflare challenge on the previous screen and try again.'
               : 'Search failed. Try again later.';
       dev.log('[AO3 Search] ERROR: $e', name: 'ao3.debug');
       throw NetworkException(msg, code: 'SEARCH_ERROR');
@@ -277,6 +432,10 @@ class Ao3RemoteDataSource {
   }
 
   WorkModel _mapWorkToModel(ao3.Work work) {
+    DateTime? datePublished;
+    DateTime? dateUpdated;
+    try { datePublished = work.datePublished; } catch (_) {}
+    try { dateUpdated = work.dateUpdated; } catch (_) {}
     return WorkModel(
       id: work.id,
       title: work.title,
@@ -297,13 +456,17 @@ class Ao3RemoteDataSource {
       bookmarks: work.bookmarks,
       nchapters: work.nchapters,
       expectedChapters: work.expectedChapters,
-      complete: work.complete,
+      complete: (() {
+        try { return work.complete; } catch (_) { return false; }
+      })(),
       restricted: work.restricted,
-      datePublished: work.datePublished,
-      dateUpdated: work.dateUpdated,
-      isBookmarked: work.isBookmarked,
-      isSubscribed: work.isSubscribed,
-      metadataJson: work.metadata.toString(),
+      datePublished: datePublished,
+      dateUpdated: dateUpdated,
+      isBookmarked: false,
+      isSubscribed: false,
+      metadataJson: (() {
+        try { return work.metadata.toString(); } catch (_) { return null; }
+      })(),
     );
   }
 }
