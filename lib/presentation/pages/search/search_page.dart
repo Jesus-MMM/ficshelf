@@ -88,7 +88,22 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         children: [
                           Icon(Icons.search_off, size: 64, color: colorScheme.onSurfaceVariant),
                           const SizedBox(height: 16),
-                          Text('No results found', style: Theme.of(context).textTheme.titleMedium),
+                          Text(
+                            // Distinguir vacío real de error: antes un fallo
+                            // (p. ej. Cloudflare) se mostraba como "sin
+                            // resultados" y nadie se enteraba del motivo.
+                            state.error ?? 'No results found',
+                            style: Theme.of(context).textTheme.titleMedium,
+                            textAlign: TextAlign.center,
+                          ),
+                          if (state.error != null) ...[
+                            const SizedBox(height: 16),
+                            OutlinedButton.icon(
+                              onPressed: () => ref.read(searchProvider.notifier).search(state.query),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Retry'),
+                            ),
+                          ],
                         ],
                       ),
                     )
@@ -104,8 +119,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           ));
                         }
                         final work = state.results[index];
+                        // Delay por índice acotado: con 50ms*i, al hacer scroll
+                        // los ítems de las páginas 2+ tardaban segundos en aparecer.
                         return _WorkSearchTile(work: work).animate().fadeIn(
-                          delay: Duration(milliseconds: 50 * index),
+                          delay: Duration(milliseconds: 30 * (index % 10)),
                         );
                       },
                     ),

@@ -2,11 +2,22 @@ import 'dart:async';
 import 'dart:developer' as dev;
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
-import 'package:cookie_jar/cookie_jar.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/webview_service.dart';
+import '../../../core/utils/webview_cookie_sync.dart';
 import '../../providers/database_provider.dart';
+import '../../providers/webview_provider.dart';
 
+/// Gate de Cloudflare / aceptación de contenido adulto.
+///
+/// Diseño a prueba de bloqueos de gestos: el WebView a pantalla completa vive
+/// DENTRO de esta página (Column: WebView arriba + barra de estado abajo), sin
+/// ninguna capa intermedia que pueda absorber los toques. El usuario scrollea
+/// y acepta el form/challenge con total normalidad. Al pulsar "Continue", se
+/// apaga [gateActiveProvider] (esta página se desmonta) y el [AppWebViewHost]
+/// monta en la raíz el WebView en 1x1 como fallback de red. La sesión (cookies
+/// del perfil nativo) se conserva entre instancias.
 class CloudflareGatePage extends ConsumerStatefulWidget {
   const CloudflareGatePage({super.key});
 
@@ -21,9 +32,10 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   String _statusText = 'Loading AO3...';
   int _cookiesFound = 0;
   Timer? _pollTimer;
-  inapp.InAppWebViewController? _controller;
-
-  static const _targetUrl = 'https://archiveofourown.org/';
+  // Referencias capturadas mientras el widget está vivo: en dispose() NO se
+  // puede usar `ref` (Riverpod lanza "Cannot use ref after disposed").
+  WebViewService? _webViewService;
+  inapp.InAppWebViewController? _ownController;
 
   @override
   void initState() {
@@ -32,176 +44,130 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   }
 
   void _startPolling() {
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 800), (_) => _pollCookie());
-    Timer(const Duration(seconds: 60), () {
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) => _pollCookie());
+    Timer(const Duration(seconds: 90), () {
       if (mounted && !_ready) {
         setState(() => _timeout = true);
         _pollTimer?.cancel();
-        dev.log('[CF Gate] Timeout 60s', name: 'ao3.debug');
+        dev.log('[CF Gate] Timeout 90s', name: 'ao3.debug');
       }
     });
   }
 
-  Future<String?> _getCookieString() async {
-    if (_controller == null) return null;
-    try {
-      final result = await _controller!.evaluateJavascript(
-        source: 'document.cookie',
-      );
-      return result?.toString();
-    } catch (e) {
-      dev.log('[CF Gate] JS eval error: $e', name: 'ao3.debug');
-      return null;
+  Future<void> _syncNow() async {
+    final ds = ref.read(ao3RemoteDataSourceProvider);
+    final jar = ds.session?.cookieJar;
+    if (jar != null) {
+      final n = await WebViewCookieSync.injectIntoDio(jar);
+      if (mounted) setState(() => _cookiesFound = n);
     }
-  }
-
-  bool _hasCfClearance(String? cookieString) {
-    if (cookieString == null || cookieString.isEmpty) return false;
-    final cookies = cookieString.split(';');
-    for (final c in cookies) {
-      final trimmed = c.trim();
-      if (trimmed.startsWith('cf_clearance=')) return true;
-    }
-    return false;
-  }
-
-  void _parseAndLogCookies(String? cookieString) {
-    if (cookieString == null || cookieString.isEmpty) {
-      if (mounted) setState(() => _cookiesFound = 0);
-      return;
-    }
-    final cookies = cookieString.split(';');
-    if (mounted) setState(() => _cookiesFound = cookies.length);
-    for (final c in cookies) {
-      final trimmed = c.trim();
-      final eq = trimmed.indexOf('=');
-      if (eq > 0) {
-        final name = trimmed.substring(0, eq);
-        final value = trimmed.substring(eq + 1);
-        dev.log('[CF Gate] Cookie: $name=${value.substring(0, value.length.clamp(0, 20))}',
-            name: 'ao3.debug');
+    if (ds.userAgentNeedsSync) {
+      final ua = await WebViewCookieSync.getWebViewUserAgent();
+      if (ua != null && ua.isNotEmpty) {
+        await ds.setUserAgent(ua);
       }
-    }
-  }
-
-  Future<void> _injectCookiesFromJs(String? cookieString) async {
-    if (cookieString == null || cookieString.isEmpty) return;
-    try {
-      final ds = ref.read(ao3RemoteDataSourceProvider);
-      final jar = ds.session?.cookieJar;
-      if (jar == null) return;
-      final uri = Uri.parse(_targetUrl);
-      final cookies = cookieString.split(';').map((c) {
-        final trimmed = c.trim();
-        final eq = trimmed.indexOf('=');
-        if (eq <= 0) return null;
-        final name = trimmed.substring(0, eq);
-        final value = trimmed.substring(eq + 1);
-        return Cookie(name, value)
-          ..domain = '.archiveofourown.org'
-          ..path = '/';
-      }).whereType<Cookie>().toList();
-      if (cookies.isNotEmpty) {
-        jar.saveFromResponse(uri, cookies);
-        dev.log('[CF Gate] ${cookies.length} cookies injected from JS', name: 'ao3.debug');
-      }
-    } catch (e) {
-      dev.log('[CF Gate] Inject error: $e', name: 'ao3.debug');
     }
   }
 
   Future<void> _pollCookie() async {
     if (!mounted || _ready || _manualDone) return;
-    try {
-      final cookieString = await _getCookieString();
+    final cookies = await WebViewCookieSync.getNativeCookies();
+    if (WebViewCookieSync.hasCfClearance(cookies)) {
+      dev.log('[CF Gate] cf_clearance found!', name: 'ao3.debug');
+      await _syncNow();
       if (mounted) {
-        _parseAndLogCookies(cookieString);
+        setState(() => _ready = true);
+        _pollTimer?.cancel();
+        await Future.delayed(const Duration(milliseconds: 800));
+        if (mounted) _continue();
       }
-      if (_hasCfClearance(cookieString)) {
-        dev.log('[CF Gate] cf_clearance found!', name: 'ao3.debug');
-        await _injectCookiesFromJs(cookieString);
-        if (mounted) {
-          setState(() => _ready = true);
-          _pollTimer?.cancel();
-          await Future.delayed(const Duration(milliseconds: 600));
-          if (mounted) context.go('/home');
-        }
-        return;
-      }
-    } catch (e) {
-      dev.log('[CF Gate] Poll: $e', name: 'ao3.debug');
+    } else {
+      if (mounted) setState(() => _cookiesFound = cookies.length);
     }
   }
 
-  Future<void> _injectCurrentCookies() async {
-    final cookieString = await _getCookieString();
-    await _injectCookiesFromJs(cookieString);
+  /// Pasa a la app: sincroniza sesión, apaga el gate (esta página se desmonta
+  /// y el WebView global en 1x1 toma el relevo con la misma sesión nativa) y
+  /// navega al home.
+  Future<void> _continue() async {
+    await _syncNow();
+    if (mounted) {
+      ref.read(gateActiveProvider.notifier).state = false;
+      context.go('/home');
+    }
   }
 
   Future<void> _manualCheck() async {
     setState(() => _manualDone = true);
-    try {
-      final cookieString = await _getCookieString();
-      dev.log('[CF Gate] Manual check cookies: $cookieString', name: 'ao3.debug');
-      await _injectCookiesFromJs(cookieString);
-      if (_hasCfClearance(cookieString)) {
-        if (mounted) {
-          setState(() => _ready = true);
-          await Future.delayed(const Duration(milliseconds: 600));
-          if (mounted) context.go('/home');
-        }
-        return;
-      }
+    await _syncNow();
+    final cookies = await WebViewCookieSync.getNativeCookies();
+    if (WebViewCookieSync.hasCfClearance(cookies)) {
       if (mounted) {
-        setState(() {
-          _manualDone = false;
-          _statusText = 'Still no cf_clearance cookie. Make sure the challenge is solved.';
-        });
+        setState(() => _ready = true);
+        await Future.delayed(const Duration(milliseconds: 800));
+        if (mounted) _continue();
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _manualDone = false;
-          _statusText = 'Error: $e';
-        });
-      }
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _manualDone = false;
+        _statusText = 'Still no cf_clearance cookie. Make sure the challenge is solved.';
+      });
     }
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    // Este widget es dueño del controller actual (su WebView fullscreen).
+    // Solo se libera si el servicio SIGUE apuntando al nuestro: el dispose
+    // puede correr después de que el host 1x1 atachó el suyo (traspaso
+    // gate→host), y un detach incondicional mataba el controller nuevo.
+    final c = _ownController;
+    if (c != null) _webViewService?.detachController(c);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
+            // El WebView ocupa toda la pantalla menos la barra: scroll y taps
+            // fluyen directo a él (sin Stack ni capas encima).
             Expanded(
               child: inapp.InAppWebView(
-                initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(_targetUrl)),
+                initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(WebViewCookieSync.ao3Origin)),
                 initialSettings: inapp.InAppWebViewSettings(
                   javaScriptEnabled: true,
                   domStorageEnabled: true,
+                  supportZoom: false,
                   useWideViewPort: false,
                   useShouldOverrideUrlLoading: false,
                 ),
-                onWebViewCreated: (ctrl) {
-                  _controller = ctrl;
+                onWebViewCreated: (controller) {
+                  // Este es EL controlador de la app durante el gate.
+                  final service = ref.read(webViewServiceProvider);
+                  _webViewService = service;
+                  _ownController = controller;
+                  service.attachController(controller);
+                  ref.read(ao3RemoteDataSourceProvider).attachWebView(service);
                 },
-                onLoadStop: (ctrl, url) {
+                onLoadStop: (controller, url) async {
                   dev.log('[CF Gate] Loaded: $url', name: 'ao3.debug');
+                  ref.read(webViewServiceProvider).noteExternalLoadStop(url);
+                  await _syncNow();
                 },
               ),
             ),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface,
+                color: colorScheme.surface,
                 boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 8, offset: const Offset(0, -2))],
               ),
               child: Column(
@@ -249,12 +215,9 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                         ),
                         const SizedBox(width: 16),
                         TextButton.icon(
-                          onPressed: () async {
-                            await _injectCurrentCookies();
-                            if (mounted) context.go('/home');
-                          },
+                          onPressed: _continue,
                           icon: const Icon(Icons.arrow_forward, size: 18),
-                          label: const Text('Skip & Continue'),
+                          label: const Text('Continue'),
                         ),
                       ],
                     ),

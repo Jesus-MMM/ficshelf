@@ -28,10 +28,13 @@ class StoryDetailPage extends ConsumerWidget {
         data: (work) => CustomScrollView(
           slivers: [
             _SliverAppBar(work: work, colorScheme: colorScheme),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
+            SliverPadding(
+              padding: const EdgeInsets.all(16),
+              sliver: SliverList.list(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     progressAsync.when(
@@ -128,24 +131,27 @@ class StoryDetailPage extends ConsumerWidget {
                     WorkStatsRow(work: work),
                     const SizedBox(height: 24),
                     Text('Chapters (${work.nchapters})', style: Theme.of(context).textTheme.titleLarge),
-                    const SizedBox(height: 12),
-                    ...List.generate(
-                      work.nchapters,
-                      (i) => ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: colorScheme.primaryContainer,
-                          child: Text('${i + 1}', style: TextStyle(color: colorScheme.onPrimaryContainer)),
-                        ),
-                        title: Text('Chapter ${i + 1}'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push('/reader/$workId/${i + 1}'),
-                      ),
-                    ),
-                    const SizedBox(height: 32),
                   ],
                 ),
               ),
+                ],
+              ),
             ),
+            // Lista de capítulos perezosa: antes se construían TODOS los ListTiles
+            // (obras con 100+ capítulos travaban el primer frame).
+            SliverList.builder(
+              itemCount: work.nchapters,
+              itemBuilder: (context, i) => ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: colorScheme.primaryContainer,
+                  child: Text('${i + 1}', style: TextStyle(color: colorScheme.onPrimaryContainer)),
+                ),
+                title: Text('Chapter ${i + 1}'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/reader/$workId/${i + 1}'),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
           ],
         ),
       ),

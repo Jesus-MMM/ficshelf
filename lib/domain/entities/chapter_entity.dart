@@ -11,6 +11,9 @@ class ChapterEntity {
   final String? url;
   final bool loaded;
 
+  /// Total de capítulos de la obra si se conociera al descargar este capítulo.
+  final int? totalChapters;
+
   const ChapterEntity({
     this.id,
     required this.workId,
@@ -23,5 +26,6 @@ class ChapterEntity {
     this.words = 0,
     this.url,
     this.loaded = false,
+    this.totalChapters,
   });
 }

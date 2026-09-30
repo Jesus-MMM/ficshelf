@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../../providers/database_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../../core/theme/colors.dart';
 
@@ -34,12 +33,8 @@ class _SplashPageState extends ConsumerState<SplashPage>
 
   Future<void> _initialize() async {
     try {
-      final db = ref.read(databaseProvider);
-      await db.initialize();
-      final ao3 = ref.read(ao3RemoteDataSourceProvider);
-      await ao3.initialize();
+      // DB y datasource ya se inicializan en main(); no repetirlo aquí.
       await ref.read(authStateProvider.notifier).checkAuth();
-      await Future.delayed(const Duration(seconds: 2));
       if (mounted) {
         context.go('/cloudflare-gate');
       }

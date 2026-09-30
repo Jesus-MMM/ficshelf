@@ -5,6 +5,7 @@ import '../../domain/repositories/work_repository.dart';
 import '../datasources/remote/ao3_remote_datasource.dart';
 import '../models/work_model.dart';
 import '../../core/errors/exceptions.dart';
+import '../../core/utils/trace.dart';
 
 class WorkRepositoryImpl implements WorkRepository {
   final Ao3RemoteDataSource remoteDataSource;
@@ -44,9 +45,11 @@ class WorkRepositoryImpl implements WorkRepository {
 
   @override
   Future<Result<ChapterEntity>> getChapter(int workId, int chapterNumber) async {
+    Dbg.log('TRACE repo: getChapter($workId, $chapterNumber) start');
     try {
       final model = await remoteDataSource.fetchChapter(workId, chapterNumber);
-      return Success(ChapterEntity(
+      Dbg.log('TRACE repo: getChapter got model, text len=${model.text?.length ?? 0}');
+      final entity = ChapterEntity(
         id: model.id,
         workId: model.workId,
         number: model.number,
@@ -58,8 +61,15 @@ class WorkRepositoryImpl implements WorkRepository {
         words: model.words,
         url: model.url,
         loaded: model.loaded,
-      ));
-    } catch (e) {
+        totalChapters: model.totalChapters,
+      );
+      Dbg.log('TRACE repo: getChapter OK total=${model.totalChapters}');
+      return Success(entity);
+    } catch (e, s) {
+      // Este catch tragaba cualquier error en silencio: sin log, una
+      // excepción aquí parecía "cargando eterno".
+      Dbg.log('TRACE repo: getChapter FAILED: $e');
+      Dbg.log('TRACE repo: stack=$s');
       return Failure(AppFailure('Failed to get chapter: $e'));
     }
   }

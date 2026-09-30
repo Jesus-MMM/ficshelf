@@ -1,7 +1,5 @@
-import 'dart:developer' as dev;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:go_router/go_router.dart';
 import '../pages/splash/splash_page.dart';
 import '../pages/login/login_page.dart';
@@ -15,8 +13,6 @@ import '../pages/history/history_page.dart';
 import '../pages/settings/settings_page.dart';
 import '../pages/profile/profile_page.dart';
 import '../pages/splash/cloudflare_gate.dart';
-import '../providers/database_provider.dart';
-import '../providers/webview_provider.dart';
 
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'root',
@@ -109,52 +105,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     super.dispose();
   }
 
-  void _onWebViewCreated(InAppWebViewController controller) {
-    dev.log('[HomeShell] Hidden WebView created', name: 'ao3.debug');
-    final service = ref.read(webViewServiceProvider);
-    service.attachController(controller);
-    final ds = ref.read(ao3RemoteDataSourceProvider);
-    ds.attachWebView(service);
-    controller.loadUrl(urlRequest: URLRequest(url: WebUri('https://archiveofourown.org/')));
-  }
-
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Stack(
-        children: [
-          widget.child,
-          Positioned(
-            left: -1,
-            top: -1,
-            child: SizedBox(
-              width: 1,
-              height: 1,
-              child: Opacity(
-                opacity: 0,
-                child: InAppWebView(
-                  initialUrlRequest: URLRequest(url: WebUri('about:blank')),
-                  initialSettings: InAppWebViewSettings(
-                    javaScriptEnabled: true,
-                    domStorageEnabled: true,
-                  ),
-                  onWebViewCreated: _onWebViewCreated,
-                  onLoadStop: (controller, url) {
-                    dev.log('[HomeShell] Hidden WebView loaded: $url', name: 'ao3.debug');
-                    ref.read(webViewServiceProvider).onPageLoadStop();
-                  },
-                  onReceivedError: (controller, request, error) {
-                    dev.log('[HomeShell] Hidden WebView error: type=${error.type}, '
-                        'description=${error.description}',
-                        name: 'ao3.debug');
-                  },
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+      body: widget.child,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _calculateSelectedIndex(context),
         onDestinationSelected: (index) => _onItemTapped(index, context),

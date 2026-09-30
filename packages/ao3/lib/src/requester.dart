@@ -15,6 +15,9 @@ class Requester {
   Requester(int rqtw, int timew, {this.session}) {
     _rqtw = rqtw;
     _timew = timew;
+    // Sin esto, una conexión atascada cuelga la petición para siempre.
+    dio.options.connectTimeout = const Duration(seconds: 10);
+    dio.options.receiveTimeout = const Duration(seconds: 20);
   }
 
   Future<Response> request(String url, {Map<String, dynamic>? headers, bool followRedirects=true, GuestSession? session}) async {

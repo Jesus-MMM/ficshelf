@@ -11,6 +11,10 @@ class ChapterModel {
   final String? url;
   final bool loaded;
 
+  /// Total de capítulos de la obra si se conociera al descargar este capítulo
+  /// (del selector de capítulos de la página). Null = desconocido.
+  final int? totalChapters;
+
   ChapterModel({
     this.id,
     required this.workId,
@@ -23,6 +27,7 @@ class ChapterModel {
     this.words = 0,
     this.url,
     this.loaded = false,
+    this.totalChapters,
   });
 
   Map<String, dynamic> toJson() => {
@@ -37,6 +42,7 @@ class ChapterModel {
         'words': words,
         'url': url,
         'loaded': loaded,
+        'totalChapters': totalChapters,
       };
 
   factory ChapterModel.fromJson(Map<String, dynamic> json) => ChapterModel(
@@ -51,6 +57,7 @@ class ChapterModel {
         words: json['words'] as int? ?? 0,
         url: json['url'] as String?,
         loaded: json['loaded'] as bool? ?? false,
+        totalChapters: json['totalChapters'] as int?,
       );
 
   ChapterModel copyWith({
@@ -65,6 +72,7 @@ class ChapterModel {
     int? words,
     String? url,
     bool? loaded,
+    int? totalChapters,
   }) =>
       ChapterModel(
         id: id ?? this.id,
@@ -78,5 +86,6 @@ class ChapterModel {
         words: words ?? this.words,
         url: url ?? this.url,
         loaded: loaded ?? this.loaded,
+        totalChapters: totalChapters ?? this.totalChapters,
       );
 }

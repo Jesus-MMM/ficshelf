@@ -3,16 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/constants/ui_constants.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/settings_entity.dart';
 import '../../providers/reader_provider.dart';
 import '../../providers/settings_provider.dart';
-import '../../providers/webview_provider.dart';
-import '../../providers/database_provider.dart';
-
+import '../../../core/utils/trace.dart';
 class ReaderPage extends ConsumerStatefulWidget {
   final int workId;
   final int initialChapter;
@@ -30,7 +27,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   @override
   void initState() {
     super.initState();
-    Future(() => ref.read(readerProvider(widget.workId).notifier).loadChapter(widget.initialChapter));
+    Future(() {
+      Dbg.log('TRACE ui: reader_page init work=${widget.workId} ch=${widget.initialChapter}');
+      ref.read(readerProvider(widget.workId).notifier).loadChapter(widget.initialChapter);
+    });
     _scrollCtrl.addListener(_onScroll);
   }
 
@@ -40,14 +40,6 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     _scrollCtrl.dispose();
     _uiTimer?.cancel();
     super.dispose();
-  }
-
-  void _onWebViewCreated(InAppWebViewController controller) {
-    final service = ref.read(webViewServiceProvider);
-    service.attachController(controller);
-    final ds = ref.read(ao3RemoteDataSourceProvider);
-    ds.attachWebView(service);
-    controller.loadUrl(urlRequest: URLRequest(url: WebUri('https://archiveofourown.org/')));
   }
 
   void _onScroll() {
@@ -80,7 +72,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                       .animate()
                       .fadeIn(duration: UiConstants.fastAnimationDuration)
                       .slideY(begin: -1),
+                // Key estable: al alternar los controles (tap), el Expanded
+                // cambia de índice dentro del Column y sin key Flutter lo
+                // RECREABA (AppBar/bottom bar entran y salen de la lista),
+                // re-atachando el ListView con offset 0 → el salto al
+                // comienzo del capítulo en cada toque.
                 Expanded(
+                  key: const ValueKey('reader-content'),
                   child: readerState.isLoading
                       ? const Center(child: CircularProgressIndicator())
                       : readerState.error != null
@@ -209,28 +207,6 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   child: Container(width: 60, color: Colors.transparent),
                 ),
               ),
-            Positioned(
-              left: -1,
-              top: -1,
-              child: SizedBox(
-                width: 1,
-                height: 1,
-                child: Opacity(
-                  opacity: 0,
-                  child: InAppWebView(
-                    initialUrlRequest: URLRequest(url: WebUri('about:blank')),
-                    initialSettings: InAppWebViewSettings(
-                      javaScriptEnabled: true,
-                      domStorageEnabled: true,
-                    ),
-                    onWebViewCreated: _onWebViewCreated,
-                    onLoadStop: (controller, url) {
-                      ref.read(webViewServiceProvider).onPageLoadStop();
-                    },
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -315,7 +291,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             ),
             Expanded(
               child: ListView.builder(
-                itemCount: 50,
+                itemCount: ref.read(readerProvider(widget.workId)).totalChapters,
                 itemBuilder: (_, i) => ListTile(
                   leading: CircleAvatar(child: Text('${i + 1}')),
                   title: Text('Chapter ${i + 1}'),

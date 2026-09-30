@@ -21,7 +21,23 @@ class GuestSession {
     _dio.close();
   }
 
+  /// Cambia el User-Agent de la sesión. `cf_clearance` va ligada al UA del
+  /// navegador que completó el reto de Cloudflare: si Dio usa otro UA, AO3
+  /// responde con el challenge aunque la cookie viaje.
+  Future<void> setUserAgent(String ua) async {
+    final headers = Map<String, dynamic>.from(_dio.options.headers);
+    headers['User-Agent'] = ua;
+    _dio.options.headers = headers;
+  }
+
+  /// User-Agent actual de Dio (diagnóstico de alineación con el WebView).
+  String? get userAgent => _dio.options.headers['User-Agent'] as String?;
+
   GuestSession() {
+    // Timeouts cortos: sin esto, una conexión atascada deja las descargas de
+    // capítulos/obras colgadas indefinidamente (spinner eterno en el lector).
+    _dio.options.connectTimeout = const Duration(seconds: 10);
+    _dio.options.receiveTimeout = const Duration(seconds: 20);
     _dio.options.headers = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
@@ -211,11 +227,11 @@ class Session extends GuestSession {
   Future<List> getSubscriptions({bool useThreading = false}) async {
     if (_subscriptions == null) {
       if (useThreading) {
-        loadSubscriptionsThreaded();
+        await loadSubscriptionsThreaded();
       } else {
         _subscriptions = [];
         for (int page = 0; page < await _subscriptionPages; page++) {
-          _loadSubscriptions(page: page + 1);
+          await _loadSubscriptions(page: page + 1);
         }
       }
     }
@@ -382,8 +398,15 @@ class Session extends GuestSession {
 
   Future<List<Work>> getBookmarks({int page = 0, GuestSession? session}) async {
     _bookmarks = [];
-    for (int page = 0; page < await _bookmarkPages; page++) {
-      _loadBookmarks(page: page + 1, session: session);
+    // Antes: bucles sin await (las descargas corrían en paralelo y se devolvía la
+    // lista vacía) y se descargaban TODAS las páginas ignorando la pedida.
+    final totalPages = await _bookmarkPages;
+    if (page > 0) {
+      await _loadBookmarks(page: page, session: session);
+    } else {
+      for (int p = 1; p <= totalPages; p++) {
+        await _loadBookmarks(page: p, session: session);
+      }
     }
     return _bookmarks!;
   }

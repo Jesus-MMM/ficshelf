@@ -69,6 +69,10 @@ dependencies:
 dependency_overrides:
   ao3:
     path: packages/ao3
+  # Vendored to fix AGP 9.x: build.gradle used getDefaultProguardFile('proguard-android.txt').
+  # Remove once flutter_inappwebview_android >= 1.2.0 is stable.
+  flutter_inappwebview_android:
+    path: packages/flutter_inappwebview_android
 
 dev_dependencies:
   flutter_test:
