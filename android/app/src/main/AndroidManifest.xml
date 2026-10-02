@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- OBLIGATORIA y no puede faltar: sin ella, el WebView de la puerta de
+         Cloudflare y el fallback de red lanzan "SecurityException: application
+         missing INTERNET permission" al crearse y la pantalla se queda en
+         negro. Flutter sólo la declara en los manifests de debug/profile, así
+         que en release hay que declararla aquí. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="FicShelf"
         android:name="${applicationName}"
