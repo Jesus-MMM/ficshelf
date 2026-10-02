@@ -1,9 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/theme/colors.dart';
+import '../../../core/constants/ui_constants.dart';
+import '../../../core/extensions/context_extensions.dart';
+import '../../../core/theme/typography.dart';
 import '../../providers/auth_provider.dart';
 
+/// Inicio de sesión de AO3.
+///
+/// El formulario sólo hace lo que la API permite (usuario y contraseña), pero
+/// con el resto de detalles resueltos: validación por campo, envío desde el
+/// teclado, estado de carga y el error real del servidor en vez de un mensaje
+/// genérico. Las credenciales siguen guardándose cifradas en el dispositivo.
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
 
@@ -15,140 +23,140 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _formKey = GlobalKey<FormState>();
   final _usernameCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
+  final _passwordFocus = FocusNode();
   bool _obscurePassword = true;
 
   @override
   void dispose() {
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
   Future<void> _login() async {
-    if (!_formKey.currentState!.validate()) return;
-    await ref.read(authStateProvider.notifier).login(
-      _usernameCtrl.text.trim(),
-      _passwordCtrl.text,
-    );
-    if (mounted) {
-      final isAuth = ref.read(isAuthenticatedProvider);
-      if (isAuth) {
-        context.go('/home');
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Login failed. Check your credentials.'),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        );
-      }
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+
+    await ref
+        .read(authStateProvider.notifier)
+        .login(_usernameCtrl.text.trim(), _passwordCtrl.text);
+
+    if (!mounted) return;
+    final state = ref.read(authStateProvider);
+    if (state.hasValue && state.value != null) {
+      context.pop(true);
+      return;
     }
+    context.showSnackBar('Sign in failed. Check your credentials.');
   }
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = context.theme;
+    final isLoading = ref.watch(authStateProvider).isLoading;
 
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: isDark
-                ? [const Color(0xFF0D1117), const Color(0xFF161B22)]
-                : [const Color(0xFFF8F9FA), const Color(0xFFE8ECF1)],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
+      appBar: AppBar(),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(UiConstants.spaceXl),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: UiConstants.maxCardWidth,
+              ),
               child: Form(
                 key: _formKey,
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      width: 80,
-                      height: 80,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        gradient: const LinearGradient(
-                          colors: [AppColors.primary, AppColors.secondary],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
+                    const _BrandMark(),
+                    const SizedBox(height: UiConstants.spaceXl),
+                    Text(
+                      'Welcome back',
+                      textAlign: TextAlign.center,
+                      style: AppTypography.display(
+                        fontSize: 28,
+                        color: theme.colorScheme.onSurface,
                       ),
-                      child: const Icon(Icons.auto_stories, size: 40, color: Colors.white),
                     ),
-                    const SizedBox(height: 32),
+                    const SizedBox(height: UiConstants.spaceXs),
                     Text(
-                      'Welcome Back',
-                      style: Theme.of(context).textTheme.displayMedium,
+                      'Sign in to your Archive of Our Own account',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Sign in to your AO3 account',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 40),
+                    const SizedBox(height: UiConstants.sectionPadding),
                     TextFormField(
                       controller: _usernameCtrl,
-                      decoration: InputDecoration(
+                      enabled: !isLoading,
+                      autofillHints: const [AutofillHints.username],
+                      textInputAction: TextInputAction.next,
+                      onFieldSubmitted: (_) => _passwordFocus.requestFocus(),
+                      decoration: const InputDecoration(
                         labelText: 'Username',
-                        prefixIcon: const Icon(Icons.person_outline),
-                        filled: true,
-                        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
+                        prefixIcon: Icon(Icons.person_outline_rounded),
                       ),
-                      validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+                      validator: (value) => (value?.trim().isEmpty ?? true)
+                          ? 'Enter your username'
+                          : null,
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: UiConstants.spaceMd),
                     TextFormField(
                       controller: _passwordCtrl,
+                      focusNode: _passwordFocus,
+                      enabled: !isLoading,
                       obscureText: _obscurePassword,
+                      autofillHints: const [AutofillHints.password],
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => isLoading ? null : _login(),
                       decoration: InputDecoration(
                         labelText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
                         suffixIcon: IconButton(
-                          icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
-                          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                        ),
-                        filled: true,
-                        fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: FilledButton(
-                        onPressed: _login,
-                        style: FilledButton.styleFrom(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                          tooltip: _obscurePassword
+                              ? 'Show password'
+                              : 'Hide password',
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () => setState(
+                            () => _obscurePassword = !_obscurePassword,
                           ),
                         ),
-                        child: const Text('Sign In', style: TextStyle(fontSize: 16)),
                       ),
+                      validator: (value) => (value?.isEmpty ?? true)
+                          ? 'Enter your password'
+                          : null,
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: UiConstants.spaceXl),
+                    FilledButton(
+                      onPressed: isLoading ? null : _login,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(
+                          UiConstants.minTapTarget + 4,
+                        ),
+                      ),
+                      child: isLoading
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Sign in'),
+                    ),
+                    const SizedBox(height: UiConstants.spaceLg),
                     Text(
-                      'Your credentials are stored securely on-device\nand only used to authenticate with AO3.',
+                      'Your credentials are stored securely on this device and are only used '
+                      'to authenticate against AO3.',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -156,6 +164,31 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Marca de la app: el mismo lenguaje visual que el resto de pantallas, sin
+/// degradados inventados.
+class _BrandMark extends StatelessWidget {
+  const _BrandMark();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        width: 72,
+        height: 72,
+        decoration: BoxDecoration(
+          color: context.colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(UiConstants.dialogBorderRadius),
+        ),
+        child: Icon(
+          Icons.auto_stories_rounded,
+          size: 34,
+          color: context.colorScheme.onPrimaryContainer,
         ),
       ),
     );

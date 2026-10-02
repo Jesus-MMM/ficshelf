@@ -11,8 +11,17 @@ class Debouncer {
     _timer = Timer(delay, action);
   }
 
-  void dispose() {
+  /// Cancela la acción pendiente sin esperar a que venza el retardo.
+  ///
+  /// Necesario al vaciar el campo de búsqueda: sin esto, la petición que se
+  /// programó con el texto anterior se dispararía después de limpiarlo.
+  void cancel() {
     _timer?.cancel();
+    _timer = null;
+  }
+
+  void dispose() {
+    cancel();
   }
 }
 

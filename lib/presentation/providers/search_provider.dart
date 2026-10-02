@@ -1,11 +1,14 @@
-import 'dart:developer' as dev;
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/errors/result.dart';
 import '../../core/utils/debouncer.dart';
-import '../../domain/entities/work_entity.dart';
 import '../../domain/entities/search_history_entity.dart';
+import '../../domain/entities/work_entity.dart';
 import '../../domain/repositories/search_repository.dart';
 import '../../data/repositories/search_repository_impl.dart';
 import 'database_provider.dart';
+import 'settings_provider.dart';
 
 final searchRepositoryProvider = Provider<SearchRepository>((ref) {
   final remote = ref.read(ao3RemoteDataSourceProvider);
@@ -20,7 +23,13 @@ class SearchState {
   final int totalResults;
   final int currentPage;
   final String query;
+
+  /// Filtros que están viendo activa la aplicación (incluye la consulta).
   final SearchFilters? filters;
+
+  /// Verdadero mientras se pide la página siguiente: la lista sigue visible y
+  /// se muestra un indicador al final en vez de un spinner a pantalla completa.
+  final bool isLoadingMore;
 
   const SearchState({
     this.results = const [],
@@ -30,129 +39,196 @@ class SearchState {
     this.currentPage = 1,
     this.query = '',
     this.filters,
+    this.isLoadingMore = false,
   });
+
+  /// No hay nada que mostrar todavía (ni siquiera se ha buscado).
+  bool get isIdle => query.isEmpty && (filters?.anyField?.isEmpty ?? true);
+
+  /// Hay resultados que ya se han cargado.
+  bool get hasResults => results.isNotEmpty;
+
+  /// Se puede pedir la página siguiente.
+  bool get canLoadMore =>
+      !isLoading &&
+      !isLoadingMore &&
+      results.length < totalResults &&
+      totalResults > 0;
 
   SearchState copyWith({
     List<WorkEntity>? results,
     bool? isLoading,
     String? error,
+    bool clearError = false,
     int? totalResults,
     int? currentPage,
     String? query,
     SearchFilters? filters,
-  }) =>
-      SearchState(
-        results: results ?? this.results,
-        isLoading: isLoading ?? this.isLoading,
-        error: error,
-        totalResults: totalResults ?? this.totalResults,
-        currentPage: currentPage ?? this.currentPage,
-        query: query ?? this.query,
-        filters: filters ?? this.filters,
-      );
+    bool? isLoadingMore,
+  }) => SearchState(
+    results: results ?? this.results,
+    isLoading: isLoading ?? this.isLoading,
+    error: clearError ? null : error,
+    totalResults: totalResults ?? this.totalResults,
+    currentPage: currentPage ?? this.currentPage,
+    query: query ?? this.query,
+    filters: filters ?? this.filters,
+    isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+  );
 }
 
-final searchProvider = StateNotifierProvider<SearchNotifier, SearchState>((ref) {
-  return SearchNotifier(ref.read(searchRepositoryProvider));
+final searchProvider = StateNotifierProvider<SearchNotifier, SearchState>((
+  ref,
+) {
+  return SearchNotifier(ref);
+});
+
+/// Búsquedas recientes, para la pantalla en reposo.
+final searchHistoryProvider = FutureProvider<List<SearchHistoryEntity>>((ref) {
+  return ref.read(searchProvider.notifier).getSearchHistory();
 });
 
 class SearchNotifier extends StateNotifier<SearchState> {
-  final SearchRepository _searchRepository;
-  final Debouncer _debouncer = Debouncer(delay: const Duration(milliseconds: 400));
+  SearchNotifier(this._ref) : super(const SearchState());
 
-  SearchNotifier(this._searchRepository) : super(const SearchState());
+  final Ref _ref;
+  final Debouncer _debouncer = Debouncer(
+    delay: const Duration(milliseconds: 400),
+  );
 
+  SearchRepository get _repository => _ref.read(searchRepositoryProvider);
+
+  /// Lanza una búsqueda desde cero, aplicando [filters] como base.
   Future<void> search(String query, {SearchFilters? filters}) async {
-    dev.log('[SearchNotifier] search() called: query="$query", '
-        'filters.fandoms="${filters?.fandoms}", filters.anyField="${filters?.anyField}"',
-        name: 'ao3.debug');
-    if (query.isEmpty && (filters?.anyField == null || filters!.anyField!.isEmpty) && filters?.fandoms == null) {
-      dev.log('[SearchNotifier] Empty query, no filters — skipping search', name: 'ao3.debug');
-      return;
-    }
-    state = state.copyWith(isLoading: true, query: query, error: null);
-    final effectiveFilters = (filters ?? const SearchFilters()).copyWith(
-      anyField: query.isNotEmpty ? query : (filters?.anyField),
+    final base = filters ?? state.filters ?? const SearchFilters();
+    final effective = base.copyWith(
+      anyField: query.trim().isNotEmpty ? query.trim() : base.anyField,
       page: 1,
     );
-    dev.log('[SearchNotifier] effectiveFilters: anyField="${effectiveFilters.anyField}", '
-        'fandoms="${effectiveFilters.fandoms}", page=${effectiveFilters.page}',
-        name: 'ao3.debug');
-    state = state.copyWith(filters: effectiveFilters);
-    final result = await _searchRepository.searchWithTotal(effectiveFilters);
+
+    // Sin consulta ni filtros no hay nada que pedir: se muestra el estado en
+    // reposo en lugar de gastar una petición.
+    if ((effective.anyField?.isEmpty ?? true) &&
+        (effective.fandoms?.isEmpty ?? true) &&
+        (effective.tags?.isEmpty ?? true) &&
+        (effective.author?.isEmpty ?? true) &&
+        (effective.title?.isEmpty ?? true) &&
+        (effective.characters?.isEmpty ?? true)) {
+      state = SearchState(filters: effective, query: query.trim());
+      return;
+    }
+
+    state = state.copyWith(
+      isLoading: true,
+      clearError: true,
+      query: query.trim(),
+      filters: effective,
+    );
+
+    final result = await _repository.searchWithTotal(effective);
+    if (!mounted) return;
+
     result.when(
       (data) {
-        final works = data['results'] as List<WorkEntity>? ?? [];
+        final works = data['results'] as List<WorkEntity>? ?? const [];
         final total = data['totalResults'] as int? ?? 0;
-        dev.log('[SearchNotifier] SUCCESS: ${works.length} works, totalResults=$total',
-            name: 'ao3.debug');
         state = state.copyWith(
           results: works,
           isLoading: false,
           totalResults: total,
           currentPage: 1,
         );
+        recordSearch(query);
       },
       (error) {
-        dev.log('[SearchNotifier] ERROR: ${error.message}', name: 'ao3.debug');
         state = state.copyWith(isLoading: false, error: error.message);
       },
     );
   }
+
+  /// Vuelve al estado en reposo manteniendo los filtros elegidos.
+  ///
+  /// Limpia también los resultados: si no, al borrar el texto del campo la
+  /// lista seguiría mostrando las obras de la consulta anterior.
+  void clear() {
+    _debouncer.cancel();
+    state = SearchState(filters: state.filters);
+  }
+
+  /// Quita una entrada del historial sin tocar el resto.
+  Future<void> removeHistoryEntry(String id) async {
+    final result = await _repository.deleteSearchHistory(id);
+    if (result is Failure<void>) return;
+    _ref.invalidate(searchHistoryProvider);
+  }
+
+  /// Aplica sólo los filtros conservando la consulta actual.
+  Future<void> applyFilters(SearchFilters filters) => search(
+    state.query,
+    filters: filters.copyWith(anyField: filters.anyField),
+  );
 
   void debouncedSearch(String query) {
     _debouncer(() => search(query));
   }
 
   Future<void> loadMore() async {
-    dev.log('[SearchNotifier] loadMore() called: currentPage=${state.currentPage}',
-        name: 'ao3.debug');
-    if (state.isLoading) return;
+    if (!state.canLoadMore) return;
     final nextPage = state.currentPage + 1;
-    state = state.copyWith(isLoading: true);
-    final currentFilters = state.filters ?? const SearchFilters();
-    dev.log('[SearchNotifier] loadMore: fetching page $nextPage with anyField="${currentFilters.anyField}"',
-        name: 'ao3.debug');
-    final result = await _searchRepository.searchWithTotal(
-      currentFilters.copyWith(page: nextPage),
+    state = state.copyWith(isLoadingMore: true, clearError: true);
+
+    final result = await _repository.searchWithTotal(
+      (state.filters ?? const SearchFilters()).copyWith(page: nextPage),
     );
+    if (!mounted) return;
+
     result.when(
       (data) {
-        final newResults = data['results'] as List<WorkEntity>? ?? [];
-        dev.log('[SearchNotifier] loadMore SUCCESS: ${newResults.length} new works, '
-            'totalResults=${data['totalResults']}',
-            name: 'ao3.debug');
+        final newResults = data['results'] as List<WorkEntity>? ?? const [];
         state = state.copyWith(
           results: [...state.results, ...newResults],
-          isLoading: false,
+          isLoadingMore: false,
           currentPage: nextPage,
+          totalResults: data['totalResults'] as int? ?? state.totalResults,
         );
       },
       (error) {
-        dev.log('[SearchNotifier] loadMore ERROR: ${error.message}', name: 'ao3.debug');
-        state = state.copyWith(isLoading: false, error: error.message);
+        state = state.copyWith(isLoadingMore: false, error: error.message);
       },
     );
   }
 
   Future<List<SearchHistoryEntity>> getSearchHistory() async {
-    final result = await _searchRepository.getSearchHistory();
-    return result.when(
-      (history) => history,
-      (error) => [],
-    );
+    final result = await _repository.getSearchHistory();
+    return result.when((history) => history, (error) => const []);
   }
 
+  /// Guarda la consulta en el historial local, si el usuario lo tiene activado.
   Future<void> saveSearchHistory(String query) async {
-    await _searchRepository.saveSearchHistory(SearchHistoryEntity(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      query: query,
-      timestamp: DateTime.now(),
-    ));
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    final result = await _repository.saveSearchHistory(
+      SearchHistoryEntity(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        query: trimmed,
+        timestamp: DateTime.now(),
+      ),
+    );
+    if (result is Failure<void>) return;
+    _ref.invalidate(searchHistoryProvider);
+  }
+
+  /// Registra la consulta en el historial local si el usuario lo permite.
+  void recordSearch(String query) {
+    final enabled =
+        _ref.read(settingsProvider).valueOrNull?.saveSearchHistory ?? true;
+    if (!enabled) return;
+    unawaited(saveSearchHistory(query));
   }
 
   Future<void> clearHistory() async {
-    await _searchRepository.clearSearchHistory();
+    await _repository.clearSearchHistory();
+    _ref.invalidate(searchHistoryProvider);
   }
 
   @override

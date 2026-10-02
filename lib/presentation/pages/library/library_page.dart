@@ -1,166 +1,453 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/constants/ui_constants.dart';
+import '../../../core/errors/result.dart';
+import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/colors.dart';
+import '../../../core/theme/typography.dart';
+import '../../../domain/entities/bookmark_entity.dart';
+import '../../../domain/entities/library_item_entity.dart';
 import '../../providers/library_provider.dart';
+import '../../widgets/common/app_states.dart';
+import '../../widgets/common/skeletons.dart';
+import '../../widgets/work/work_result_card.dart';
 
+/// Definición de una sección de la biblioteca.
+///
+/// Las estanterías se declaran con su clave real ([ShelfTypeEntity]) en vez de
+/// con cadenas sueltas, para que no sea posible volver a pedir "todas las
+/// obras" por accidente al abrir una sección.
+class LibrarySection {
+  const LibrarySection({
+    required this.title,
+    required this.icon,
+    required this.color,
+    required this.description,
+    this.shelf,
+    this.isFavorites = false,
+    this.isBookmarks = false,
+  });
+
+  final String title;
+  final IconData icon;
+  final Color color;
+  final String description;
+
+  /// Estantería dentro de la biblioteca local; `null` para favoritos y
+  /// bookmarks, que son datos de otro tipo.
+  final ShelfTypeEntity? shelf;
+  final bool isFavorites;
+  final bool isBookmarks;
+
+  /// Contador mostrado junto al nombre, cuando se puede calcular de antemano.
+  int? countFrom(Map<ShelfTypeEntity, int> counts) =>
+      shelf == null ? null : counts[shelf];
+}
+
+/// Secciones de la biblioteca, en el orden en que se usan más.
+const librarySections = <LibrarySection>[
+  LibrarySection(
+    title: 'Favorites',
+    icon: Icons.favorite_rounded,
+    color: AppColors.favorite,
+    description: 'Works you marked as favorite',
+    isFavorites: true,
+  ),
+  LibrarySection(
+    title: 'Bookmarks',
+    icon: Icons.bookmark_rounded,
+    color: AppColors.primary,
+    description: 'Bookmarks synced from your AO3 account',
+    isBookmarks: true,
+  ),
+  LibrarySection(
+    title: 'Want to Read',
+    icon: Icons.bookmark_add_outlined,
+    color: AppColors.warning,
+    description: 'Saved for later',
+    shelf: ShelfTypeEntity.wantToRead,
+  ),
+  LibrarySection(
+    title: 'Currently Reading',
+    icon: Icons.auto_stories_outlined,
+    color: AppColors.reading,
+    description: 'What you are reading right now',
+    shelf: ShelfTypeEntity.reading,
+  ),
+  LibrarySection(
+    title: 'Reading List',
+    icon: Icons.playlist_add_check_rounded,
+    color: AppColors.planning,
+    description: 'Planned for the future',
+    shelf: ShelfTypeEntity.readingList,
+  ),
+  LibrarySection(
+    title: 'On Hold',
+    icon: Icons.pause_circle_outline_rounded,
+    color: AppColors.paused,
+    description: 'Paused, maybe one day',
+    shelf: ShelfTypeEntity.onHold,
+  ),
+  LibrarySection(
+    title: 'Completed',
+    icon: Icons.check_circle_outline_rounded,
+    color: AppColors.success,
+    description: 'Finished works',
+    shelf: ShelfTypeEntity.completed,
+  ),
+  LibrarySection(
+    title: 'Dropped',
+    icon: Icons.cancel_outlined,
+    color: AppColors.dropped,
+    description: 'You are not going back',
+    shelf: ShelfTypeEntity.dropped,
+  ),
+];
+
+/// Biblioteca: favoritos, bookmarks de AO3 y las estanterías locales.
 class LibraryPage extends ConsumerWidget {
   const LibraryPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-//    final colorScheme = Theme.of(context).colorScheme;
+    final counts = ref.watch(libraryCountsProvider).valueOrNull ?? const {};
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Library')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _LibraryCard(
-            icon: Icons.favorite,
-            title: 'Favorites',
-            color: AppColors.secondary,
-            onTap: () => _showShelf(context, 'Favorites', 'favorites'),
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          onRefresh: () async {
+            ref
+              ..invalidate(libraryCountsProvider)
+              ..invalidate(libraryItemsProvider)
+              ..invalidate(favoritesProvider)
+              ..invalidate(bookmarksProvider);
+          },
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: UiConstants.spaceXxl),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  UiConstants.pagePadding,
+                  UiConstants.spaceLg,
+                  UiConstants.pagePadding,
+                  0,
+                ),
+                child: Text(
+                  'Library',
+                  style: AppTypography.display(
+                    fontSize: 26,
+                    color: context.colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  UiConstants.pagePadding,
+                  UiConstants.spaceXxs,
+                  UiConstants.pagePadding,
+                  UiConstants.spaceLg,
+                ),
+                child: Text(
+                  'Everything you saved, grouped by shelf',
+                  style: context.theme.textTheme.bodySmall?.copyWith(
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              for (final section in librarySections)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    UiConstants.pagePadding,
+                    0,
+                    UiConstants.pagePadding,
+                    UiConstants.spaceSm,
+                  ),
+                  child: ShelfTile(
+                    section: section,
+                    count: section.countFrom(counts),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ShelfPage(section: section),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.bookmark,
-            title: 'Bookmarks',
-            color: AppColors.primary,
-            onTap: () => _showShelf(context, 'Bookmarks', null),
-          ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.playlist_add_check,
-            title: 'Reading List',
-            color: AppColors.tertiary,
-            onTap: () => _showShelf(context, 'Reading List', 'readingList'),
-          ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.menu_book,
-            title: 'Currently Reading',
-            color: AppColors.info,
-            onTap: () => _showShelf(context, 'Currently Reading', 'reading'),
-          ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.check_circle,
-            title: 'Completed',
-            color: AppColors.success,
-            onTap: () => _showShelf(context, 'Completed', 'completed'),
-          ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.access_time,
-            title: 'Want to Read',
-            color: AppColors.warning,
-            onTap: () => _showShelf(context, 'Want to Read', 'wantToRead'),
-          ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.pause_circle,
-            title: 'On Hold',
-            color: Colors.orange,
-            onTap: () => _showShelf(context, 'On Hold', 'onHold'),
-          ),
-          const SizedBox(height: 12),
-          _LibraryCard(
-            icon: Icons.cancel,
-            title: 'Dropped',
-            color: Colors.grey,
-            onTap: () => _showShelf(context, 'Dropped', 'dropped'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showShelf(BuildContext context, String title, String? shelf) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => _ShelfPage(title: title, shelf: shelf),
-      ),
-    );
-  }
-}
-
-class _LibraryCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _LibraryCard({required this.icon, required this.title, required this.color, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ListTile(
-        leading: Container(
-          width: 48,
-          height: 48,
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: color),
         ),
-        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: onTap,
       ),
     );
   }
 }
 
-class _ShelfPage extends ConsumerWidget {
-  final String title;
-  final String? shelf;
+/// Contenido de una sección concreta.
+///
+/// Cada sección consulta su propia fuente y su propio estado: favoritos,
+/// bookmarks y estanterías no se mezclan nunca en la misma lista.
+class ShelfPage extends ConsumerWidget {
+  const ShelfPage({super.key, required this.section});
 
-  const _ShelfPage({required this.title, required this.shelf});
+  final LibrarySection section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final itemsAsync = ref.watch(libraryItemsProvider(shelf));
+    if (section.isFavorites) return const _FavoritesShelf();
+    if (section.isBookmarks) return const _BookmarksShelf();
+    return _ItemsShelf(section: section);
+  }
+}
+
+class _FavoritesShelf extends ConsumerWidget {
+  const _FavoritesShelf();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final favorites = ref.watch(favoritesProvider);
+
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: itemsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
-        data: (items) {
-          if (items.isEmpty) {
-            return Center(child: Text('No items in $title'));
+      appBar: AppBar(title: const Text('Favorites')),
+      body: favorites.when(
+        loading: () => const RowListSkeleton(),
+        error: (error, _) => AppErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(favoritesProvider),
+        ),
+        data: (works) {
+          if (works.isEmpty) {
+            return const AppEmptyView(
+              icon: Icons.favorite_rounded,
+              title: 'No favorites yet',
+              message: 'Tap the heart on any work to keep it here.',
+            );
           }
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: items.length,
-            itemBuilder: (_, i) {
-              final item = items[i];
-              return Card(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                child: ListTile(
-                  title: Text(item.workTitle ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(item.author ?? 'Unknown'),
-                  trailing: PopupMenuButton(
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'remove', child: Text('Remove')),
-                    ],
-                    onSelected: (v) {
-                      if (v == 'remove') {
-                        ref.read(libraryRepositoryProvider).removeFromLibrary(item.id);
-                        ref.invalidate(libraryItemsProvider(shelf));
-                      }
-                    },
-                  ),
-                  onTap: () => context.push('/work/${item.workId}'),
-                ),
-              );
-            },
+          return RefreshIndicator(
+            onRefresh: () async => ref.invalidate(favoritesProvider),
+            child: ListView.separated(
+              padding: const EdgeInsets.all(UiConstants.pagePadding),
+              itemCount: works.length,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: UiConstants.spaceSm),
+              itemBuilder: (context, index) {
+                final work = works[index];
+                return WorkResultCard(
+                  work: work,
+                  onTap: () => context.push('/work/${work.id}'),
+                );
+              },
+            ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _BookmarksShelf extends ConsumerWidget {
+  const _BookmarksShelf();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bookmarks = ref.watch(bookmarksProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Bookmarks')),
+      body: bookmarks.when(
+        loading: () => const RowListSkeleton(),
+        error: (error, _) => AppErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(bookmarksProvider),
+        ),
+        data: (items) {
+          if (items.isEmpty) {
+            return const AppEmptyView(
+              icon: Icons.bookmark_rounded,
+              title: 'No bookmarks',
+              message: 'Bookmarks appear here once your AO3 session is loaded.',
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: () async => ref.invalidate(bookmarksProvider),
+            child: ListView.separated(
+              padding: const EdgeInsets.all(UiConstants.pagePadding),
+              itemCount: items.length,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: UiConstants.spaceSm),
+              itemBuilder: (context, index) =>
+                  _BookmarkTile(bookmark: items[index]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _BookmarkTile extends ConsumerWidget {
+  const _BookmarkTile({required this.bookmark});
+
+  final BookmarkEntity bookmark;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return WorkSummaryTile(
+      title: bookmark.workTitle ?? 'Work ${bookmark.workId}',
+      subtitle: bookmark.tags.isEmpty ? null : bookmark.tags.join(' · '),
+      leading: Icon(Icons.bookmark_rounded, color: context.colorScheme.primary),
+      trailing: IconButton(
+        tooltip: 'Remove bookmark',
+        icon: const Icon(Icons.delete_outline_rounded),
+        onPressed: () => _remove(context, ref),
+      ),
+      onTap: () => context.push('/work/${bookmark.workId}'),
+    );
+  }
+
+  Future<void> _remove(BuildContext context, WidgetRef ref) async {
+    final result = await ref
+        .read(libraryRepositoryProvider)
+        .removeBookmark(bookmark.id);
+    if (!context.mounted) return;
+
+    if (result is! Success<void>) {
+      context.showSnackBar('Could not remove bookmark', isError: true);
+      return;
+    }
+    ref.invalidate(bookmarksProvider);
+    context.showSnackBar('Bookmark removed');
+  }
+}
+
+class _ItemsShelf extends ConsumerWidget {
+  const _ItemsShelf({required this.section});
+
+  final LibrarySection section;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final items = ref.watch(libraryItemsProvider(section.shelf));
+
+    return Scaffold(
+      appBar: AppBar(title: Text(section.title)),
+      body: items.when(
+        loading: () => const RowListSkeleton(),
+        error: (error, _) => AppErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(libraryItemsProvider(section.shelf)),
+        ),
+        data: (entries) {
+          if (entries.isEmpty) {
+            return AppEmptyView(
+              icon: section.icon,
+              title: 'Nothing in ${section.title.toLowerCase()}',
+              message: 'Add works to this shelf from their detail page.',
+              actionLabel: 'Search works',
+              onAction: () => context.go('/search'),
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: () async =>
+                ref.invalidate(libraryItemsProvider(section.shelf)),
+            child: ListView.separated(
+              padding: const EdgeInsets.all(UiConstants.pagePadding),
+              itemCount: entries.length,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: UiConstants.spaceSm),
+              itemBuilder: (context, index) =>
+                  _LibraryItemTile(item: entries[index]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LibraryItemTile extends ConsumerWidget {
+  const _LibraryItemTile({required this.item});
+
+  final LibraryItemEntity item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return WorkSummaryTile(
+      title: item.workTitle ?? 'Work ${item.workId}',
+      subtitle: item.author,
+      trailing: IconButton(
+        tooltip: 'Remove from shelf',
+        icon: const Icon(Icons.delete_outline_rounded),
+        onPressed: () => _remove(context, ref),
+      ),
+      onTap: () => context.push('/work/${item.workId}'),
+    );
+  }
+
+  Future<void> _remove(BuildContext context, WidgetRef ref) async {
+    final result = await ref
+        .read(libraryRepositoryProvider)
+        .removeFromLibrary(item.id);
+    if (!context.mounted) return;
+
+    if (result is! Success<void>) {
+      context.showSnackBar('Could not remove from shelf', isError: true);
+      return;
+    }
+    ref
+      ..invalidate(libraryItemsProvider(item.shelf))
+      ..invalidate(libraryCountsProvider);
+    context.showSnackBar('Removed from shelf');
+  }
+}
+
+/// Tarjeta de una sección de la biblioteca, con su recuento cuando se conoce.
+class ShelfTile extends StatelessWidget {
+  const ShelfTile({
+    super.key,
+    required this.section,
+    required this.onTap,
+    this.count,
+  });
+
+  final LibrarySection section;
+  final VoidCallback onTap;
+  final int? count;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return Card(
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: section.color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(UiConstants.smallBorderRadius),
+          ),
+          child: Icon(section.icon, color: section.color, size: 22),
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(section.title, style: theme.textTheme.titleSmall),
+            ),
+            if (count != null) ...[
+              const SizedBox(width: UiConstants.spaceSm),
+              Text(
+                '$count',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+        subtitle: Text(section.description, style: theme.textTheme.bodySmall),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: onTap,
       ),
     );
   }

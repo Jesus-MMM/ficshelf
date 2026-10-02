@@ -1,12 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import '../../../core/constants/ui_constants.dart';
+import '../../../core/extensions/context_extensions.dart';
+import '../../../core/theme/typography.dart';
 import '../../../core/utils/text_utils.dart';
-import '../../../core/theme/colors.dart';
+import '../../../domain/entities/search_history_entity.dart';
+import '../../../domain/repositories/search_repository.dart';
 import '../../providers/search_provider.dart';
-import '../../widgets/search/filter_dialog.dart';
+import '../../widgets/common/app_states.dart';
+import '../../widgets/common/skeletons.dart';
+import '../../widgets/search/filter_sheet.dart';
+import '../../widgets/work/work_result_card.dart';
 
+/// Búsqueda en AO3.
+///
+/// Tres estados bien separados: en reposo (historial real, sin listas de
+/// fandoms inventadas), cargando (esqueleto con la forma de los resultados) y
+/// con resultados (paginados, con los filtros visibles). El campo de búsqueda
+/// es siempre el foco de la pantalla.
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
 
@@ -17,6 +29,7 @@ class SearchPage extends ConsumerStatefulWidget {
 class _SearchPageState extends ConsumerState<SearchPage> {
   final _searchCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final _focusNode = FocusNode();
 
   @override
   void initState() {
@@ -28,157 +41,322 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void dispose() {
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
   void _onScroll() {
-    if (_scrollCtrl.position.pixels >= _scrollCtrl.position.maxScrollExtent - 200) {
+    if (!_scrollCtrl.hasClients) return;
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 320) {
       ref.read(searchProvider.notifier).loadMore();
     }
+  }
+
+  /// Vuelve al estado en reposo: limpia la consulta, los resultados y el
+  /// historial de scroll, y devuelve el foco al campo.
+  void _clear() {
+    _searchCtrl.clear();
+    _scrollCtrl.jumpTo(0);
+    ref.read(searchProvider.notifier).clear();
+    _focusNode.requestFocus();
+  }
+
+  Future<void> _openFilters(SearchState state) async {
+    final applied = await SearchFilterSheet.show(
+      context,
+      state.filters ?? const SearchFilters(),
+    );
+    if (applied == null || !mounted) return;
+    await ref.read(searchProvider.notifier).applyFilters(applied);
+  }
+
+  void _runSearch(String query) {
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+    ref.read(searchProvider.notifier).search(query);
+  }
+
+  /// Repite una consulta del historial desde el propio campo, para que lo que
+  /// se busca y lo que se ve no se desincronicen.
+  void _selectFromHistory(String query) {
+    _searchCtrl
+      ..text = query
+      ..selection = TextSelection.collapsed(offset: query.length);
+    _focusNode.unfocus();
+    _runSearch(query);
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(searchProvider);
-    final colorScheme = Theme.of(context).colorScheme;
+    final notifier = ref.read(searchProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(
-        title: TextField(
-          controller: _searchCtrl,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: 'Search works, fandoms, authors...',
-            border: InputBorder.none,
-            filled: true,
-            fillColor: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: _searchCtrl.text.isNotEmpty
-                ? IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: () {
-                      _searchCtrl.clear();
-                      ref.read(searchProvider.notifier).search('');
-                    },
-                  )
-                : null,
-          ),
-          onChanged: (query) {
-            ref.read(searchProvider.notifier).debouncedSearch(query);
-          },
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _SearchField(
+              controller: _searchCtrl,
+              focusNode: _focusNode,
+              onChanged: notifier.debouncedSearch,
+              onSubmitted: _runSearch,
+              onClear: _clear,
+              onFilters: () => _openFilters(state),
+              activeFilters: _activeFilterCount(state),
+            ),
+            if (_hasActiveFilters(state))
+              _ActiveFilters(
+                filters: state.filters!,
+                onRemove: () => _openFilters(state),
+              ),
+            Expanded(child: _buildBody(state)),
+          ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.tune),
-            onPressed: () => showDialog(
-              context: context,
-              builder: (_) => const FilterDialog(),
+      ),
+    );
+  }
+
+  Widget _buildBody(SearchState state) {
+    if (state.isIdle) return _IdleState(onSelected: _selectFromHistory);
+    if (state.error != null && state.results.isEmpty) {
+      return AppErrorView(
+        error: state.error,
+        onRetry: () => _runSearch(state.query),
+      );
+    }
+    if (state.isLoading && state.results.isEmpty) {
+      return const WorkListSkeleton();
+    }
+    if (state.results.isEmpty) return _NoResults(query: state.query);
+
+    return ListView.separated(
+      controller: _scrollCtrl,
+      padding: const EdgeInsets.fromLTRB(
+        UiConstants.pagePadding,
+        UiConstants.spaceSm,
+        UiConstants.pagePadding,
+        UiConstants.spaceXxl,
+      ),
+      itemCount: state.results.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: UiConstants.spaceSm),
+      itemBuilder: (context, index) {
+        if (index == state.results.length) return _ResultsFooter(state: state);
+
+        final work = state.results[index];
+        return WorkResultCard(
+          work: work,
+          onTap: () => context.push('/work/${work.id}'),
+        );
+      },
+    );
+  }
+
+  bool _hasActiveFilters(SearchState state) => _activeFilterCount(state) > 0;
+
+  int _activeFilterCount(SearchState state) {
+    final filters = state.filters;
+    if (filters == null) return 0;
+    var count = 0;
+    if (filters.rating != null) count++;
+    if (filters.completionStatus != null) count++;
+    if (filters.minWords != null || filters.maxWords != null) count++;
+    if (filters.sortColumn != 'kudos_count' || filters.sortDirection != 'desc') {
+      count++;
+    }
+    return count;
+  }
+}
+
+/// Campo de búsqueda con limpieza y filtros.
+class _SearchField extends StatelessWidget {
+  const _SearchField({
+    required this.controller,
+    required this.focusNode,
+    required this.onChanged,
+    required this.onSubmitted,
+    required this.onClear,
+    required this.onFilters,
+    required this.activeFilters,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
+  final VoidCallback onClear;
+  final VoidCallback onFilters;
+  final int activeFilters;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        UiConstants.pagePadding,
+        UiConstants.spaceMd,
+        UiConstants.pagePadding,
+        UiConstants.spaceSm,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) {
+                return TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  textInputAction: TextInputAction.search,
+                  onChanged: onChanged,
+                  onSubmitted: onSubmitted,
+                  decoration: InputDecoration(
+                    hintText: 'Works, fandoms, authors, tags',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: value.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: onClear,
+                          ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: UiConstants.spaceSm),
+          Badge(
+            isLabelVisible: activeFilters > 0,
+            label: Text('$activeFilters'),
+            child: IconButton.filledTonal(
+              tooltip: 'Filters',
+              onPressed: onFilters,
+              icon: const Icon(Icons.tune_rounded),
+              style: IconButton.styleFrom(
+                minimumSize: const Size.square(UiConstants.minTapTarget),
+              ),
             ),
           ),
         ],
       ),
-      body: state.query.isEmpty
-          ? _buildEmptyState()
-          : state.isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : state.results.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.search_off, size: 64, color: colorScheme.onSurfaceVariant),
-                          const SizedBox(height: 16),
-                          Text(
-                            // Distinguir vacío real de error: antes un fallo
-                            // (p. ej. Cloudflare) se mostraba como "sin
-                            // resultados" y nadie se enteraba del motivo.
-                            state.error ?? 'No results found',
-                            style: Theme.of(context).textTheme.titleMedium,
-                            textAlign: TextAlign.center,
-                          ),
-                          if (state.error != null) ...[
-                            const SizedBox(height: 16),
-                            OutlinedButton.icon(
-                              onPressed: () => ref.read(searchProvider.notifier).search(state.query),
-                              icon: const Icon(Icons.refresh),
-                              label: const Text('Retry'),
-                            ),
-                          ],
-                        ],
-                      ),
-                    )
-                  : ListView.builder(
-                      controller: _scrollCtrl,
-                      padding: const EdgeInsets.all(16),
-                      itemCount: state.results.length + (state.isLoading ? 1 : 0),
-                      itemBuilder: (context, index) {
-                        if (index >= state.results.length) {
-                          return const Center(child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: CircularProgressIndicator(),
-                          ));
-                        }
-                        final work = state.results[index];
-                        // Delay por índice acotado: con 50ms*i, al hacer scroll
-                        // los ítems de las páginas 2+ tardaban segundos en aparecer.
-                        return _WorkSearchTile(work: work).animate().fadeIn(
-                          delay: Duration(milliseconds: 30 * (index % 10)),
-                        );
-                      },
-                    ),
+    );
+  }
+}
+
+/// Resumen de los filtros aplicados, para no tener que abrir la hoja para
+/// recordarlos.
+class _ActiveFilters extends StatelessWidget {
+  const _ActiveFilters({required this.filters, required this.onRemove});
+
+  final SearchFilters filters;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(
+          horizontal: UiConstants.pagePadding,
+        ),
+        children: [
+          for (final label in _labels(filters))
+            Padding(
+              padding: const EdgeInsets.only(right: UiConstants.spaceSm),
+              child: InputChip(
+                label: Text(label),
+                onDeleted: onRemove,
+                deleteIcon: const Icon(Icons.edit_outlined, size: 16),
+                deleteButtonTooltipMessage: 'Edit filters',
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _buildEmptyState() {
-    return FutureBuilder(
-      future: ref.read(searchProvider.notifier).getSearchHistory(),
-      builder: (context, snapshot) {
-        final history = snapshot.data ?? [];
+  List<String> _labels(SearchFilters filters) {
+    final labels = <String>[];
+    for (final rating in SearchRating.values) {
+      if (rating.id == filters.rating) {
+        labels.add(rating.label);
+      }
+    }
+    if (filters.completionStatus case final completed?) {
+      labels.add(completed ? 'Complete' : 'In progress');
+    }
+    if (filters.minWords != null || filters.maxWords != null) {
+      labels.add('Words ${filters.minWords ?? 0}–${filters.maxWords ?? '∞'}');
+    }
+    final sort = SearchSort.fromColumn(filters.sortColumn);
+    if (sort != SearchSort.kudos || filters.sortDirection != 'desc') {
+      labels.add('${sort.label} ${filters.sortDirection == 'asc' ? '↑' : '↓'}');
+    }
+    return labels;
+  }
+}
+
+/// Estado en reposo: historial real y un atajo para escribir.
+class _IdleState extends ConsumerWidget {
+  const _IdleState({required this.onSelected});
+
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final historyAsync = ref.watch(searchHistoryProvider);
+    final theme = context.theme;
+
+    return historyAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const AppEmptyView(
+        icon: Icons.search_rounded,
+        title: 'Search AO3',
+        message: 'Look for works by title, fandom, author or tag.',
+      ),
+      data: (history) {
+        if (history.isEmpty) {
+          return const AppEmptyView(
+            icon: Icons.search_rounded,
+            title: 'Search AO3',
+            message:
+                'Type a fandom, an author or a tag to start looking for works.',
+          );
+        }
+
         return ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.only(bottom: UiConstants.spaceXxl),
           children: [
-            if (history.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Recent Searches', style: Theme.of(context).textTheme.titleMedium),
-                    TextButton(
-                      onPressed: () => ref.read(searchProvider.notifier).clearHistory(),
-                      child: const Text('Clear'),
-                    ),
-                  ],
-                ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                UiConstants.pagePadding,
+                UiConstants.spaceMd,
+                UiConstants.pagePadding,
+                UiConstants.spaceSm,
               ),
-              ...history.take(10).map((h) => ListTile(
-                    leading: const Icon(Icons.history),
-                    title: Text(h.query),
-                    trailing: const Icon(Icons.chevron_right, size: 18),
-                    onTap: () {
-                      _searchCtrl.text = h.query;
-                      ref.read(searchProvider.notifier).search(h.query);
-                    },
-                  )),
-            ],
-            const SizedBox(height: 32),
-            Text('Popular Fandoms', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                'Harry Potter', 'Marvel', 'DC', 'Sherlock',
-                'My Hero Academia', 'Star Wars', 'Supernatural',
-                'Doctor Who', '动漫', 'BTS'
-              ].map((fandom) => ActionChip(
-                    label: Text(fandom),
-                    onPressed: () {
-                      _searchCtrl.text = fandom;
-                      ref.read(searchProvider.notifier).search(fandom);
-                    },
-                  )).toList(),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Recent searches',
+                      style: AppTypography.display(
+                        fontSize: 18,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        ref.read(searchProvider.notifier).clearHistory(),
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
             ),
+            for (final entry in history.take(12))
+              _HistoryTile(entry: entry, onSelected: onSelected),
           ],
         );
       },
@@ -186,137 +364,81 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 }
 
-class _WorkSearchTile extends StatelessWidget {
-  final dynamic work;
+class _HistoryTile extends ConsumerWidget {
+  const _HistoryTile({required this.entry, required this.onSelected});
 
-  const _WorkSearchTile({required this.work});
+  final SearchHistoryEntity entry;
+  final ValueChanged<String> onSelected;
 
   @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () => context.push('/work/${work.id}'),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                work.title ?? 'Untitled',
-                style: Theme.of(context).textTheme.titleMedium,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'by ${work.authors?.join(', ') ?? 'Unknown'}',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              if (work.summary != null && work.summary.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  TextUtils.stripHtml(work.summary!),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              const SizedBox(height: 12),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    if (work.rating != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: (TextUtils.ratingColor(work.rating) ?? AppColors.primary).withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          work.rating!,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: TextUtils.ratingColor(work.rating) ?? AppColors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(width: 8),
-                    if (work.complete != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: (work.complete ? AppColors.success : AppColors.warning).withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          work.complete ? 'Complete' : 'Ongoing',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: work.complete ? AppColors.success : AppColors.warning,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(width: 12),
-                    _StatItem(icon: Icons.book, value: TextUtils.formatWordCount(work.words ?? 0)),
-                    const SizedBox(width: 8),
-                    _StatItem(icon: Icons.favorite, value: TextUtils.formatNumber(work.kudos ?? 0)),
-                    const SizedBox(width: 8),
-                    _StatItem(icon: Icons.description, value: '${work.nchapters ?? 0}'),
-                  ],
-                ),
-              ),
-              if ((work.fandoms ?? []).isNotEmpty) ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 28,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: (work.fandoms as List).length > 3 ? 3 : (work.fandoms as List).length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 6),
-                    itemBuilder: (_, i) => Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: colorScheme.tertiaryContainer.withValues(alpha: 0.5),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        work.fandoms[i],
-                        style: TextStyle(fontSize: 11, color: colorScheme.onTertiaryContainer),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(searchProvider.notifier);
+    return ListTile(
+      dense: true,
+      leading: const Icon(
+        Icons.history_rounded,
+        size: UiConstants.smallIconSize,
       ),
+      title: Text(entry.query, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        TextUtils.timeAgo(entry.timestamp),
+        style: context.theme.textTheme.bodySmall,
+      ),
+      trailing: IconButton(
+        tooltip: 'Remove from history',
+        icon: const Icon(Icons.close_rounded, size: 18),
+        onPressed: () => notifier.removeHistoryEntry(entry.id),
+      ),
+      onTap: () => onSelected(entry.query),
     );
   }
 }
 
-class _StatItem extends StatelessWidget {
-  final IconData icon;
-  final String value;
+class _NoResults extends StatelessWidget {
+  const _NoResults({required this.query});
 
-  const _StatItem({required this.icon, required this.value});
+  final String query;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
-        const SizedBox(width: 3),
-        Text(value, style: Theme.of(context).textTheme.bodySmall),
-      ],
+    return AppEmptyView(
+      icon: Icons.search_off_rounded,
+      title: 'No results for "$query"',
+      message: 'Try fewer words, a different fandom or the filters panel.',
     );
+  }
+}
+
+/// Pie de la lista: indica si hay más resultados y cargando evita un spinner a
+/// pantalla completa.
+class _ResultsFooter extends StatelessWidget {
+  const _ResultsFooter({required this.state});
+
+  final SearchState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+
+    if (state.isLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: UiConstants.spaceLg),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (!state.canLoadMore) {
+      return Padding(
+        padding: const EdgeInsets.only(top: UiConstants.spaceLg),
+        child: Center(
+          child: Text(
+            '${state.results.length} of ${TextUtils.formatNumber(state.totalResults)} works',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+    return const SizedBox(height: UiConstants.spaceSm);
   }
 }

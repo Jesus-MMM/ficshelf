@@ -55,7 +55,8 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<Result<UserEntity?>> getCurrentUser() async {
     try {
-      if (remoteDataSource.isAuthenticated && remoteDataSource.currentUsername != null) {
+      if (remoteDataSource.isAuthenticated &&
+          remoteDataSource.currentUsername != null) {
         return Success(UserEntity(username: remoteDataSource.currentUsername!));
       }
       return const Success(null);
@@ -74,10 +75,10 @@ class AuthRepositoryImpl implements AuthRepository {
         final password = creds['password'];
         if (username != null && password != null) {
           final result = await login(username, password);
-          return result.when(
-            (data) => Success(true),
-            (error) => Success(false),
-          );
+          // Un fallo al revalidar la sesión no es un error de la app: se
+          // devuelve "no autenticado" y el usuario puede volver a entrar.
+          final isAuthenticated = result.when((data) => true, (error) => false);
+          return Success(isAuthenticated);
         }
       }
       return Success(false);

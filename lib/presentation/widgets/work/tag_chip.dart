@@ -1,30 +1,88 @@
 import 'package:flutter/material.dart';
+import '../../../core/constants/ui_constants.dart';
 
+/// Etiqueta compacta de metadato (fandom, relación, tag, idioma…).
+///
+/// Táctil cuando [onTap] se informa: los tags de una ficha de obra son la vía
+/// más corta para buscar algo relacionado, así que se comportan como botones.
 class TagChip extends StatelessWidget {
-  final String label;
-  final Color? color;
+  const TagChip({
+    super.key,
+    required this.label,
+    this.color,
+    this.icon,
+    this.onTap,
+    this.onRemove,
+    this.dense = false,
+  });
 
-  const TagChip({super.key, required this.label, this.color});
+  final String label;
+
+  /// Tinte de la etiqueta. Por defecto, el color neutro del tema.
+  final Color? color;
+  final IconData? icon;
+
+  /// Convierte la etiqueta en un objetivo táctil de 48px de alto.
+  final VoidCallback? onTap;
+
+  /// Añade una "x" para quitar el filtro.
+  final VoidCallback? onRemove;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
-    final chipColor = color ?? Theme.of(context).colorScheme.tertiary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: chipColor.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: chipColor.withValues(alpha: 0.3),
-          width: 0.5,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tint = color ?? scheme.onSurfaceVariant;
+    final isInteractive = onTap != null;
+
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: dense ? 13 : 15, color: tint),
+          const SizedBox(width: UiConstants.spaceXs + 1),
+        ],
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style:
+                (dense
+                        ? theme.textTheme.labelSmall
+                        : theme.textTheme.labelMedium)
+                    ?.copyWith(color: tint),
+          ),
         ),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          color: chipColor,
-          fontWeight: FontWeight.w500,
+        if (onRemove != null) ...[
+          const SizedBox(width: UiConstants.spaceXs),
+          Icon(Icons.close_rounded, size: dense ? 13 : 15, color: tint),
+        ],
+      ],
+    );
+
+    return Semantics(
+      button: isInteractive,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: tint.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(UiConstants.chipBorderRadius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 8 : 10,
+              vertical: isInteractive
+                  ? 10
+                  : dense
+                  ? 4
+                  : 6,
+            ),
+            child: content,
+          ),
         ),
       ),
     );

@@ -77,32 +77,31 @@ class SearchFilters {
     int? page,
     String? sortColumn,
     String? sortDirection,
-  }) =>
-      SearchFilters(
-        anyField: anyField ?? this.anyField,
-        title: title ?? this.title,
-        author: author ?? this.author,
-        fandoms: fandoms ?? this.fandoms,
-        characters: characters ?? this.characters,
-        relationships: relationships ?? this.relationships,
-        tags: tags ?? this.tags,
-        language: language ?? this.language,
-        rating: rating ?? this.rating,
-        completionStatus: completionStatus ?? this.completionStatus,
-        minWords: minWords ?? this.minWords,
-        maxWords: maxWords ?? this.maxWords,
-        minHits: minHits ?? this.minHits,
-        maxHits: maxHits ?? this.maxHits,
-        minKudos: minKudos ?? this.minKudos,
-        maxKudos: maxKudos ?? this.maxKudos,
-        minBookmarks: minBookmarks ?? this.minBookmarks,
-        maxBookmarks: maxBookmarks ?? this.maxBookmarks,
-        minComments: minComments ?? this.minComments,
-        maxComments: maxComments ?? this.maxComments,
-        sortColumn: sortColumn ?? this.sortColumn,
-        sortDirection: sortDirection ?? this.sortDirection,
-        page: page ?? this.page,
-      );
+  }) => SearchFilters(
+    anyField: anyField ?? this.anyField,
+    title: title ?? this.title,
+    author: author ?? this.author,
+    fandoms: fandoms ?? this.fandoms,
+    characters: characters ?? this.characters,
+    relationships: relationships ?? this.relationships,
+    tags: tags ?? this.tags,
+    language: language ?? this.language,
+    rating: rating ?? this.rating,
+    completionStatus: completionStatus ?? this.completionStatus,
+    minWords: minWords ?? this.minWords,
+    maxWords: maxWords ?? this.maxWords,
+    minHits: minHits ?? this.minHits,
+    maxHits: maxHits ?? this.maxHits,
+    minKudos: minKudos ?? this.minKudos,
+    maxKudos: maxKudos ?? this.maxKudos,
+    minBookmarks: minBookmarks ?? this.minBookmarks,
+    maxBookmarks: maxBookmarks ?? this.maxBookmarks,
+    minComments: minComments ?? this.minComments,
+    maxComments: maxComments ?? this.maxComments,
+    sortColumn: sortColumn ?? this.sortColumn,
+    sortDirection: sortDirection ?? this.sortDirection,
+    page: page ?? this.page,
+  );
 }
 
 abstract class SearchRepository {
@@ -111,6 +110,7 @@ abstract class SearchRepository {
   Future<Result<List<SearchHistoryEntity>>> getSearchHistory();
   Future<Result<void>> saveSearchHistory(SearchHistoryEntity history);
   Future<Result<void>> clearSearchHistory();
+  Future<Result<void>> deleteSearchHistory(String id);
   Future<Result<List<String>>> autocompleteFandom(String query);
   Future<Result<List<String>>> autocompleteTag(String query);
 }

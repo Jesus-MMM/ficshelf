@@ -20,9 +20,11 @@ class SearchRepositoryImpl implements SearchRepository {
   @override
   Future<Result<List<WorkEntity>>> search(SearchFilters filters) async {
     try {
-      dev.log('[Repo Search] filters: anyField="${filters.anyField}", '
-          'fandoms="${filters.fandoms}", page=${filters.page}',
-          name: 'ao3.debug');
+      dev.log(
+        '[Repo Search] filters: anyField="${filters.anyField}", '
+        'fandoms="${filters.fandoms}", page=${filters.page}',
+        name: 'ao3.debug',
+      );
       final result = await remoteDataSource.searchWorks(
         anyField: filters.anyField,
         title: filters.title,
@@ -48,13 +50,20 @@ class SearchRepositoryImpl implements SearchRepository {
         sortDirection: filters.sortDirection,
         page: filters.page,
       );
-      final works = (result['results'] as List).map((m) => _mapToEntity(m as dynamic)).toList();
-      dev.log('[Repo Search] Result: ${works.length} works parsed, '
-          'totalResults=${result['totalResults']}, pages=${result['pages']}',
-          name: 'ao3.debug');
+      final works = (result['results'] as List)
+          .map((m) => _mapToEntity(m as dynamic))
+          .toList();
+      dev.log(
+        '[Repo Search] Result: ${works.length} works parsed, '
+        'totalResults=${result['totalResults']}, pages=${result['pages']}',
+        name: 'ao3.debug',
+      );
       return Success(works);
     } on NetworkException catch (e) {
-      dev.log('[Repo Search] NetworkException: ${e.message}', name: 'ao3.debug');
+      dev.log(
+        '[Repo Search] NetworkException: ${e.message}',
+        name: 'ao3.debug',
+      );
       return Failure(AppFailure(e.message, code: e.code));
     } catch (e) {
       dev.log('[Repo Search] Error: $e', name: 'ao3.debug');
@@ -63,11 +72,15 @@ class SearchRepositoryImpl implements SearchRepository {
   }
 
   @override
-  Future<Result<Map<String, dynamic>>> searchWithTotal(SearchFilters filters) async {
+  Future<Result<Map<String, dynamic>>> searchWithTotal(
+    SearchFilters filters,
+  ) async {
     try {
-      dev.log('[Repo SearchWithTotal] filters: anyField="${filters.anyField}", '
-          'fandoms="${filters.fandoms}", page=${filters.page}',
-          name: 'ao3.debug');
+      dev.log(
+        '[Repo SearchWithTotal] filters: anyField="${filters.anyField}", '
+        'fandoms="${filters.fandoms}", page=${filters.page}',
+        name: 'ao3.debug',
+      );
       final result = await remoteDataSource.searchWorks(
         anyField: filters.anyField,
         title: filters.title,
@@ -96,9 +109,11 @@ class SearchRepositoryImpl implements SearchRepository {
       final entities = (result['results'] as List)
           .map((m) => _mapToEntity(m as dynamic))
           .toList();
-      dev.log('[Repo SearchWithTotal] Result: ${entities.length} works, '
-          'totalResults=${result['totalResults']}, pages=${result['pages']}',
-          name: 'ao3.debug');
+      dev.log(
+        '[Repo SearchWithTotal] Result: ${entities.length} works, '
+        'totalResults=${result['totalResults']}, pages=${result['pages']}',
+        name: 'ao3.debug',
+      );
       return Success({
         'results': entities,
         'totalResults': result['totalResults'],
@@ -115,13 +130,19 @@ class SearchRepositoryImpl implements SearchRepository {
     try {
       final histories = database.searchHistoryBox.values.toList();
       histories.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      return Success(histories.map((h) => SearchHistoryEntity(
-        id: h.id,
-        query: h.query,
-        filters: h.filters,
-        timestamp: h.timestamp,
-        resultCount: h.resultCount,
-      )).toList());
+      return Success(
+        histories
+            .map(
+              (h) => SearchHistoryEntity(
+                id: h.id,
+                query: h.query,
+                filters: h.filters,
+                timestamp: h.timestamp,
+                resultCount: h.resultCount,
+              ),
+            )
+            .toList(),
+      );
     } catch (e) {
       return Failure(AppFailure('Failed to get search history: $e'));
     }
@@ -153,6 +174,16 @@ class SearchRepositoryImpl implements SearchRepository {
       return const Success(null);
     } catch (e) {
       return Failure(AppFailure('Failed to clear search history: $e'));
+    }
+  }
+
+  @override
+  Future<Result<void>> deleteSearchHistory(String id) async {
+    try {
+      await database.searchHistoryBox.delete(id);
+      return const Success(null);
+    } catch (e) {
+      return Failure(AppFailure('Failed to delete search history entry: $e'));
     }
   }
 

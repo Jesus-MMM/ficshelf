@@ -1,97 +1,197 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/constants/ui_constants.dart';
+import '../../../core/errors/result.dart';
+import '../../../core/extensions/context_extensions.dart';
 import '../../../core/utils/text_utils.dart';
-import '../../../core/theme/colors.dart';
+import '../../../domain/entities/reading_history_entity.dart';
 import '../../providers/history_provider.dart';
+import '../../providers/home_provider.dart';
+import '../../widgets/common/app_sheet.dart';
+import '../../widgets/common/app_states.dart';
+import '../../widgets/common/skeletons.dart';
 
+/// Historial de lectura.
+///
+/// Cada entrada es un capítulo leído, así que la pantalla se organiza por obra
+/// y marca en cuál se quedó. Borrar todo es irreversible y va con
+/// confirmación; borrar una entrada, no.
 class HistoryPage extends ConsumerWidget {
   const HistoryPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final historyAsync = ref.watch(readingHistoryProvider);
-    final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('History'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.delete_sweep),
-            onPressed: () {
-              ref.read(historyRepositoryProvider).clearReadingHistory();
-              ref.invalidate(readingHistoryProvider);
+          Consumer(
+            builder: (context, ref, _) {
+              final history = ref.watch(readingHistoryProvider).valueOrNull;
+              return IconButton(
+                tooltip: 'Clear history',
+                icon: const Icon(Icons.delete_sweep_outlined),
+                onPressed: history == null || history.isEmpty
+                    ? null
+                    : () => _clearAll(context, ref),
+              );
             },
           ),
+          const SizedBox(width: UiConstants.spaceXs),
         ],
       ),
       body: historyAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        loading: () => const RowListSkeleton(),
+        error: (error, _) => AppErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(readingHistoryProvider),
+        ),
         data: (history) {
           if (history.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.history, size: 64, color: colorScheme.onSurfaceVariant),
-                  const SizedBox(height: 16),
-                  Text('No reading history', style: Theme.of(context).textTheme.titleMedium),
-                ],
+            return const AppEmptyView(
+              icon: Icons.history_rounded,
+              title: 'No reading history',
+              message:
+                  'Chapters you read are saved here so you can pick them up again.',
+            );
+          }
+          return _HistoryList(history: history);
+        },
+      ),
+    );
+  }
+
+  Future<void> _clearAll(BuildContext context, WidgetRef ref) async {
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Clear reading history?',
+      message:
+          'All ${ref.read(readingHistoryProvider).valueOrNull?.length ?? 0} saved positions '
+          'will be removed from this device. Downloaded chapters and your library are kept.',
+      confirmLabel: 'Clear history',
+    );
+    if (!confirmed || !context.mounted) return;
+
+    final result = await ref
+        .read(historyRepositoryProvider)
+        .clearReadingHistory();
+    if (!context.mounted) return;
+
+    if (result is! Success<void>) {
+      context.showSnackBar('Could not clear history', isError: true);
+      return;
+    }
+    ref
+      ..invalidate(readingHistoryProvider)
+      ..invalidate(continueReadingProvider)
+      ..invalidate(homeProvider);
+    context.showSnackBar('History cleared');
+  }
+}
+
+class _HistoryList extends ConsumerWidget {
+  const _HistoryList({required this.history});
+
+  final List<ReadingHistoryEntity> history;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = context.theme;
+    return RefreshIndicator(
+      onRefresh: () async => ref.invalidate(readingHistoryProvider),
+      child: ListView.separated(
+        padding: const EdgeInsets.all(UiConstants.pagePadding),
+        itemCount: history.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(height: UiConstants.spaceSm),
+        itemBuilder: (context, index) {
+          if (index == history.length) {
+            return Padding(
+              padding: const EdgeInsets.only(top: UiConstants.spaceLg),
+              child: Center(
+                child: Text(
+                  '${history.length} ${history.length == 1 ? 'entry' : 'entries'} · stored on this device',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             );
           }
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: history.length,
-            itemBuilder: (_, i) {
-              final h = history[i];
-              return Card(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                child: ListTile(
-                  leading: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: h.completed
-                          ? AppColors.success.withValues(alpha: 0.15)
-                          : AppColors.primary.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      h.completed ? Icons.check_circle : Icons.menu_book,
-                      color: h.completed ? AppColors.success : AppColors.primary,
-                    ),
-                  ),
-                  title: Text(h.workTitle ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(
-                    'Chapter ${h.chapterNumber} · ${TextUtils.timeAgo(h.lastReadAt)}',
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!h.completed)
-                        Text(
-                          '${(h.scrollPosition * 100).toStringAsFixed(0)}%',
-                          style: Theme.of(context).textTheme.bodySmall,
+
+          final entry = history[index];
+          return Card(
+            elevation: 0,
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              leading: Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: entry.completed
+                      ? context.palette.success.withValues(alpha: 0.12)
+                      : theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.5,
                         ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () {
-                          ref.read(historyRepositoryProvider).deleteReadingEntry(h.id);
-                          ref.invalidate(readingHistoryProvider);
-                        },
-                      ),
-                    ],
+                  borderRadius: BorderRadius.circular(
+                    UiConstants.smallBorderRadius,
                   ),
-                  onTap: () => context.push('/reader/${h.workId}/${h.chapterNumber}'),
                 ),
-              );
-            },
+                child: Icon(
+                  entry.completed
+                      ? Icons.check_circle_outline_rounded
+                      : Icons.menu_book_outlined,
+                  color: entry.completed
+                      ? context.palette.success
+                      : theme.colorScheme.primary,
+                  size: 20,
+                ),
+              ),
+              title: Text(
+                entry.workTitle ?? 'Work ${entry.workId}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall,
+              ),
+              subtitle: Text(
+                'Chapter ${entry.chapterNumber} · ${TextUtils.timeAgo(entry.lastReadAt)}',
+                style: theme.textTheme.bodySmall,
+              ),
+              trailing: IconButton(
+                tooltip: 'Remove from history',
+                icon: const Icon(Icons.close_rounded, size: 18),
+                onPressed: () => _remove(context, ref, entry),
+              ),
+              onTap: () => context.push(
+                '/reader/${entry.workId}/${entry.chapterNumber}',
+              ),
+            ),
           );
         },
       ),
     );
+  }
+
+  Future<void> _remove(
+    BuildContext context,
+    WidgetRef ref,
+    ReadingHistoryEntity entry,
+  ) async {
+    final result = await ref
+        .read(historyRepositoryProvider)
+        .deleteReadingEntry(entry.id);
+    if (!context.mounted) return;
+
+    if (result is! Success<void>) {
+      context.showSnackBar('Could not remove this entry', isError: true);
+      return;
+    }
+    ref
+      ..invalidate(readingHistoryProvider)
+      ..invalidate(continueReadingProvider)
+      ..invalidate(homeProvider);
+    context.showSnackBar('Removed from history');
   }
 }

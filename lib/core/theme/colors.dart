@@ -1,43 +1,40 @@
 import 'package:flutter/material.dart';
 
+/// Tokens de color de la aplicación.
+///
+/// Sólo viven aquí los tonos que NO dependen del modo claro/oscuro: color de
+/// marca, estados semánticos y fondos de las pantallas de entrada.
+///
+/// Todo lo que depende del modo (superficies, texto, bordes, divisiones) se
+/// deriva del [ColorScheme] del tema, y los colores de dominio (ratings de AO3,
+/// papeles del lector) se leen a través de `AppPalette`, una `ThemeExtension`.
+/// Así ningún widget necesita escribir `Color(0xFF...)`.
 class AppColors {
   AppColors._();
 
-  static const Color primary = Color(0xFF6C63FF);
-  static const Color secondary = Color(0xFFFF6584);
-  static const Color tertiary = Color(0xFF00D9A6);
+  /// Color de marca. Única fuente de "acento" en toda la app.
+  static const Color primary = Color(0xFF4F46E5);
 
-  static const Color darkBackground = Color(0xFF0D1117);
-  static const Color darkSurface = Color(0xFF161B22);
-  static const Color darkCard = Color(0xFF1C2333);
-  static const Color darkBorder = Color(0xFF30363D);
+  /// Rosa reservado semánticamente para favoritos. No se usa como acento.
+  static const Color favorite = Color(0xFFE11D48);
 
-  static const Color lightBackground = Color(0xFFF8F9FA);
-  static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightCard = Color(0xFFFFFFFF);
-  static const Color lightBorder = Color(0xFFE1E4E8);
+  // Estados ------------------------------------------------------------------
+  static const Color success = Color(0xFF15803D);
+  static const Color warning = Color(0xFFB45309);
+  static const Color error = Color(0xFFDC2626);
+  static const Color info = Color(0xFF2563EB);
 
-  static const Color textPrimary = Color(0xFFE6EDF3);
-  static const Color textSecondary = Color(0xFF8B949E);
-  static const Color textLight = Color(0xFF1F2328);
-  static const Color textLightSecondary = Color(0xFF656D76);
+  // Identidad de secciones ----------------------------------------------------
+  //
+  // Tonos con significado fijo (no dependen del modo claro/oscuro) para que
+  // cada estantería de la biblioteca sea reconocible de un vistazo. El rosa
+  // sigue reservado a favoritos.
+  static const Color reading = Color(0xFF2563EB);
+  static const Color planning = Color(0xFF0F766E);
+  static const Color paused = Color(0xFFC2410C);
+  static const Color dropped = Color(0xFF6B7280);
 
-  static const Color success = Color(0xFF2EA043);
-  static const Color warning = Color(0xFFD29922);
-  static const Color error = Color(0xFFF85149);
-  static const Color info = Color(0xFF58A6FF);
-
-  static const Color ratingGeneral = Color(0xFF2EA043);
-  static const Color ratingTeen = Color(0xFFD29922);
-  static const Color ratingMature = Color(0xFFF85149);
-  static const Color ratingExplicit = Color(0xFFDA3633);
-  static const Color ratingNotRated = Color(0xFF8B949E);
-
-  static const Color glassDark = Color(0x1AFFFFFF);
-  static const Color glassLight = Color(0x1A000000);
-  static const Color glassBorder = Color(0x33FFFFFF);
-
-  static const Color amoledBlack = Color(0xFF000000);
-  static const Color sepiaBackground = Color(0xFFF5E6C8);
-  static const Color warmBackground = Color(0xFFFFF8E7);
+  // Fondos base --------------------------------------------------------------
+  static const Color darkBackground = Color(0xFF0F1115);
+  static const Color lightBackground = Color(0xFFF7F7F9);
 }

@@ -1,19 +1,43 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_html/flutter_html.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import '../../../core/theme/colors.dart';
+import 'package:flutter_html/flutter_html.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/constants/ui_constants.dart';
+import '../../../core/extensions/context_extensions.dart';
+import '../../../core/theme/app_palette.dart';
+import '../../../core/theme/typography.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/settings_entity.dart';
 import '../../providers/reader_provider.dart';
 import '../../providers/settings_provider.dart';
-import '../../../core/utils/trace.dart';
+import '../../widgets/common/app_sheet.dart';
+import '../../widgets/common/app_states.dart';
+import '../../widgets/common/skeletons.dart';
+import '../../widgets/reader/reader_settings_sheet.dart';
+
+/// Lector de capítulos.
+///
+/// Lo que hace bien y antes no hacía: el progreso se guarda en el historial cada
+/// pocos segundos, al cambiar de capítulo y al salir, y se restaura al reabrir
+/// la obra. El panel de ajustes existe y escribe en los ajustes persistidos. El
+/// papel de lectura sale de la paleta del tema, y el tiempo restante se calcula
+/// con las palabras reales del capítulo en vez de una cifra inventada.
+///
+/// El texto se mantiene en un `ListView` con clave estable para que ocultar los
+/// controles no vuelva a crear la lista y salte al inicio del capítulo.
 class ReaderPage extends ConsumerStatefulWidget {
+  const ReaderPage({
+    super.key,
+    required this.workId,
+    required this.initialChapter,
+  });
+
   final int workId;
   final int initialChapter;
-  const ReaderPage({super.key, required this.workId, required this.initialChapter});
 
   @override
   ConsumerState<ReaderPage> createState() => _ReaderPageState();
@@ -21,286 +45,436 @@ class ReaderPage extends ConsumerStatefulWidget {
 
 class _ReaderPageState extends ConsumerState<ReaderPage> {
   final ScrollController _scrollCtrl = ScrollController();
-  bool _showUi = true;
-  Timer? _uiTimer;
+
+  /// Controles visibles: se ocultan solos tras unos segundos de lectura.
+  bool _showChrome = true;
+  Timer? _hideChromeTimer;
+
+  /// Capítulo para el que ya se restauró la posición, para no saltar dos veces.
+  int? _restoredForChapter;
 
   @override
   void initState() {
     super.initState();
-    Future(() {
-      Dbg.log('TRACE ui: reader_page init work=${widget.workId} ch=${widget.initialChapter}');
-      ref.read(readerProvider(widget.workId).notifier).loadChapter(widget.initialChapter);
-    });
     _scrollCtrl.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
   @override
   void dispose() {
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
-    _uiTimer?.cancel();
+    _hideChromeTimer?.cancel();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
 
+  Future<void> _start() async {
+    if (!mounted) return;
+    final notifier = ref.read(readerProvider(widget.workId).notifier);
+    await notifier.loadSavedProgress();
+    if (!mounted) return;
+    await notifier.loadChapter(widget.initialChapter);
+  }
+
   void _onScroll() {
-    _showUi = true;
-    _uiTimer?.cancel();
-    _uiTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _showUi = false);
+    if (!_scrollCtrl.hasClients) return;
+    final position = _scrollCtrl.position;
+
+    _hideChromeTimer?.cancel();
+
+    final notifier = ref.read(readerProvider(widget.workId).notifier);
+    notifier.reportScrollPosition(position.pixels);
+
+    // Llegar al final del capítulo cuenta como haberlo terminado.
+    if (position.pixels >= position.maxScrollExtent - UiConstants.spaceXl) {
+      unawaited(notifier.markChapterFinished());
+    }
+
+    // Los controles vuelven a verse al desplazar; el temporizador los oculta
+    // solos después para no estorbar la lectura.
+    if (!_showChrome) setState(() => _showChrome = true);
+    _scheduleHideChrome();
+  }
+
+  void _scheduleHideChrome() {
+    _hideChromeTimer?.cancel();
+    _hideChromeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _showChrome = false);
     });
   }
 
-  void _toggleUi() => setState(() => _showUi = !_showUi);
+  void _toggleChrome() {
+    setState(() => _showChrome = !_showChrome);
+    if (_showChrome) _scheduleHideChrome();
+  }
+
+  /// Restaura la posición guardada una vez que el capítulo ya está en pantalla.
+  void _maybeRestorePosition(ReaderState state) {
+    final offset = ref
+        .read(readerProvider(widget.workId).notifier)
+        .positionToRestore;
+    if (offset == null || _restoredForChapter == state.currentChapter) return;
+    if (offset > _scrollCtrl.position.maxScrollExtent) return;
+
+    _restoredForChapter = state.currentChapter;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollCtrl.hasClients) return;
+      _scrollCtrl.jumpTo(offset);
+      context.showSnackBar('Resumed where you left off');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final readerState = ref.watch(readerProvider(widget.workId));
-    final settingsAsync = ref.watch(settingsProvider);
-    final settings = settingsAsync.valueOrNull ?? const SettingsEntity();
-    // final colorScheme = Theme.of(context).colorScheme;
+    final state = ref.watch(readerProvider(widget.workId));
+    final settings =
+        ref.watch(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final notifier = ref.read(readerProvider(widget.workId).notifier);
+    final paper = _paperFor(context, settings);
 
-    return Scaffold(
-      backgroundColor: _getReaderBackground(settings),
-      body: GestureDetector(
-        onTap: _toggleUi,
-        child: Stack(
-          children: [
-            Column(
-              children: [
-                if (_showUi)
-                  _buildAppBar(readerState, settings)
-                      .animate()
-                      .fadeIn(duration: UiConstants.fastAnimationDuration)
-                      .slideY(begin: -1),
-                // Key estable: al alternar los controles (tap), el Expanded
-                // cambia de índice dentro del Column y sin key Flutter lo
-                // RECREABA (AppBar/bottom bar entran y salen de la lista),
-                // re-atachando el ListView con offset 0 → el salto al
-                // comienzo del capítulo en cada toque.
-                Expanded(
-                  key: const ValueKey('reader-content'),
-                  child: readerState.isLoading
-                      ? const Center(child: CircularProgressIndicator())
-                      : readerState.error != null
-                          ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.error_outline, size: 48,
-                                        color: _getReaderTextColor(settings).withValues(alpha: 0.5)),
-                                    const SizedBox(height: 16),
-                                    Text(
-                                      readerState.error!,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: _getReaderTextColor(settings).withValues(alpha: 0.7),
-                                        fontSize: settings.readerFontSize,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 24),
-                                    OutlinedButton.icon(
-                                      onPressed: () => ref.read(readerProvider(widget.workId).notifier)
-                                          .loadChapter(readerState.currentChapter),
-                                      icon: const Icon(Icons.refresh),
-                                      label: const Text('Retry'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          : ListView(
-                          controller: _scrollCtrl,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: settings.readerMargin,
-                            vertical: 16,
-                          ),
-                          children: [
-                            Text(
-                              'Chapter ${readerState.currentChapter}',
-                              style: TextStyle(
-                                fontSize: settings.readerFontSize * 1.2,
-                                fontWeight: FontWeight.bold,
-                                color: _getReaderTextColor(settings),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            Html(
-                              data: _getChapterText(readerState),
-                              style: {
-                                'body': Style(
-                                  fontSize: FontSize(settings.readerFontSize),
-                                  lineHeight: LineHeight(settings.readerLineHeight),
-                                  color: _getReaderTextColor(settings),
-                                  fontFamily: settings.readerFontFamily ?? 'Georgia',
-                                  margin: Margins.zero,
-                                  padding: HtmlPaddings.zero,
-                                ),
-                                'p': Style(
-                                  margin: Margins.only(bottom: 16),
-                                ),
-                              },
-                            ),
-                            const SizedBox(height: 32),
-                            Center(
-                              child: Column(
-                                children: [
-                                  Text(
-                                    '— End of Chapter —',
-                                    style: TextStyle(
-                                      color: _getReaderTextColor(settings).withValues(alpha: 0.5),
-                                      fontSize: settings.readerFontSize * 0.9,
-                                      fontStyle: FontStyle.italic,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 24),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      if (readerState.currentChapter > 1)
-                                        _ChapterButton(
-                                          label: 'Previous',
-                                          icon: Icons.chevron_left,
-                                          onTap: () => ref.read(readerProvider(widget.workId).notifier).previousChapter(),
-                                        ),
-                                      const SizedBox(width: 16),
-                                      if (readerState.currentChapter < readerState.totalChapters)
-                                        _ChapterButton(
-                                          label: 'Next',
-                                          icon: Icons.chevron_right,
-                                          onTap: () => ref.read(readerProvider(widget.workId).notifier).nextChapter(),
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 48),
-                          ],
-                        ),
+    _maybeRestorePosition(state);
+    _applySystemUi(settings);
+
+    final chapter = state.currentEntity;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: paper.brightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+        systemNavigationBarColor: paper.background,
+        systemNavigationBarIconBrightness: paper.brightness == Brightness.dark
+            ? Brightness.light
+            : Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: paper.background,
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _toggleChrome,
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  if (_showChrome)
+                    _ReaderTopBar(
+                          state: state,
+                          paper: paper,
+                          onClose: () => context.pop(),
+                          onSettings: () => ReaderSettingsSheet.show(context),
+                          onChapters: () => _showChapterList(state),
+                        )
+                        .animate()
+                        .fadeIn(duration: UiConstants.fastAnimationDuration)
+                        .slideY(begin: -0.6, curve: Curves.easeOut),
+                  Expanded(
+                    key: const ValueKey('reader-content'),
+                    child: _buildContent(
+                      state,
+                      settings,
+                      paper,
+                      notifier,
+                      chapter?.text ?? '',
+                    ),
+                  ),
+                  if (_showChrome)
+                    _ReaderBottomBar(
+                          state: state,
+                          settings: settings,
+                          paper: paper,
+                        )
+                        .animate()
+                        .fadeIn(duration: UiConstants.fastAnimationDuration)
+                        .slideY(begin: 0.6, curve: Curves.easeOut),
+                ],
+              ),
+              // Zonas de cambio de capítulo en los bordes: se muestran con el
+              // texto de Ajustes, porque se pueden desactivar.
+              if (!_showChrome && settings.readerTapToScroll) ...[
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 56,
+                  child: _EdgeTap(
+                    icon: Icons.chevron_left_rounded,
+                    paper: paper,
+                    onTap: notifier.previousChapter,
+                  ),
                 ),
-                if (_showUi)
-                  _buildBottomBar(readerState, settings)
-                      .animate()
-                      .fadeIn(duration: UiConstants.fastAnimationDuration)
-                      .slideY(begin: 1),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 56,
+                  child: _EdgeTap(
+                    icon: Icons.chevron_right_rounded,
+                    paper: paper,
+                    onTap: notifier.nextChapter,
+                  ),
+                ),
               ],
-            ),
-            if (!_showUi)
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                child: GestureDetector(
-                  onTap: () => ref.read(readerProvider(widget.workId).notifier).previousChapter(),
-                  child: Container(width: 60, color: Colors.transparent),
-                ),
-              ),
-            if (!_showUi)
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                child: GestureDetector(
-                  onTap: () => ref.read(readerProvider(widget.workId).notifier).nextChapter(),
-                  child: Container(width: 60, color: Colors.transparent),
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  PreferredSizeWidget _buildAppBar(ReaderState readerState, SettingsEntity settings) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      leading: IconButton(
-        icon: const Icon(Icons.close),
-        onPressed: () => Navigator.pop(context),
+  Widget _buildContent(
+    ReaderState state,
+    SettingsEntity settings,
+    ReaderPaper paper,
+    ReaderNotifier notifier,
+    String text,
+  ) {
+    if (state.isLoading && state.currentEntity == null) {
+      return ReaderSkeleton(paper: paper);
+    }
+    if (state.error != null && state.currentEntity == null) {
+      return AppErrorView(
+        error: state.error,
+        onRetry: () => ref
+            .read(readerProvider(widget.workId).notifier)
+            .loadChapter(state.currentChapter),
+      );
+    }
+
+    final isLast =
+        state.totalChapters > 0 && state.currentChapter >= state.totalChapters;
+    final wordCount = state.currentWordCount;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+
+    return ListView(
+      controller: _scrollCtrl,
+      padding: EdgeInsets.symmetric(
+        horizontal: settings.readerMargin,
+        vertical: UiConstants.spaceLg,
       ),
-      title: Text('Ch. ${readerState.currentChapter}'),
-      centerTitle: true,
-      actions: [
-        IconButton(
-          icon: const Icon(Icons.text_fields),
-          onPressed: () => ref.read(readerProvider(widget.workId).notifier).toggleSettings(),
-        ),
-        IconButton(
-          icon: const Icon(Icons.description),
-          onPressed: _showChapterList,
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: UiConstants.maxReadingWidth,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  state.currentTitle,
+                  style: ReaderTypography.chapterTitle(
+                    fontSize: settings.readerFontSize * 1.35,
+                    fontFamily: ReaderFonts.familyFor(
+                      settings.readerFontFamily,
+                    ),
+                    color: paper.text,
+                    textScale: textScale,
+                  ),
+                ),
+                const SizedBox(height: UiConstants.spaceSm),
+                Text(
+                  'Chapter ${state.currentChapter}'
+                  '${state.totalChapters > 0 ? ' of ${state.totalChapters}' : ''}'
+                  '${wordCount > 0 ? ' · ${TextUtils.readingTime(wordCount)}' : ''}',
+                  style: ReaderTypography.meta(
+                    fontSize: settings.readerFontSize * 0.85,
+                    color: paper.mutedText,
+                  ),
+                ),
+                const SizedBox(height: UiConstants.spaceXl),
+                Html(
+                  data: text,
+                  style: {
+                    'body': Style(
+                      fontSize: FontSize(settings.readerFontSize * textScale),
+                      lineHeight: LineHeight(settings.readerLineHeight),
+                      color: paper.text,
+                      fontFamily: ReaderFonts.familyFor(
+                        settings.readerFontFamily,
+                      ),
+                      margin: Margins.zero,
+                      padding: HtmlPaddings.zero,
+                    ),
+                    'p': Style(
+                      margin: Margins.only(bottom: settings.readerFontSize),
+                    ),
+                    'blockquote': Style(
+                      padding: HtmlPaddings(
+                        left: HtmlPadding(UiConstants.spaceMd),
+                      ),
+                      color: paper.mutedText,
+                    ),
+                  },
+                ),
+                const SizedBox(height: UiConstants.sectionPadding),
+                _ChapterEnd(
+                  isLast: isLast,
+                  paper: paper,
+                  onPrevious: state.currentChapter > 1
+                      ? notifier.previousChapter
+                      : null,
+                  onNext: isLast ? null : notifier.nextChapter,
+                  onFinish: isLast ? () => _finish(notifier) : null,
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildBottomBar(ReaderState readerState, SettingsEntity settings) {
-    final progress = readerState.totalChapters > 0
-        ? readerState.currentChapter / readerState.totalChapters
-        : 0.0;
-    return Container(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LinearProgressIndicator(
-            value: progress,
-            backgroundColor: Colors.white24,
-            color: AppColors.primary,
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('${readerState.currentChapter}/${readerState.totalChapters}'),
-                if (settings.readerShowTimeRemaining)
-                  Text(TextUtils.readingTime(2000)),
-              ],
-            ),
-          ),
-        ],
+  Future<void> _finish(ReaderNotifier notifier) async {
+    await notifier.markChapterFinished();
+    if (!mounted) return;
+    context.showSnackBar('Marked as read');
+  }
+
+  void _showChapterList(ReaderState state) {
+    AppSheet.show<void>(
+      context: context,
+      child: ChapterListSheet(
+        totalChapters: state.totalChapters,
+        currentChapter: state.currentChapter,
+        onSelect: (chapter) {
+          Navigator.of(context).pop();
+          ref.read(readerProvider(widget.workId).notifier).loadChapter(chapter);
+        },
       ),
     );
   }
 
-  void _showChapterList() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SizedBox(
-        height: 400,
-        child: Column(
+  /// El papel depende del tema y de las preferencias ya existentes.
+  ReaderPaper _paperFor(BuildContext context, SettingsEntity settings) {
+    final brightness = Theme.of(context).brightness;
+    final choice = ReaderPaperChoice.fromSettings(settings, brightness);
+    return ReaderPaperChoice.paperFor(choice);
+  }
+
+  void _applySystemUi(SettingsEntity settings) {
+    final mode = settings.readerFullScreen
+        ? SystemUiMode.immersiveSticky
+        : SystemUiMode.edgeToEdge;
+    if (_lastSystemUiMode == mode) return;
+    _lastSystemUiMode = mode;
+    SystemChrome.setEnabledSystemUIMode(mode);
+  }
+
+  SystemUiMode? _lastSystemUiMode;
+}
+
+/// Barra superior del lector.
+class _ReaderTopBar extends StatelessWidget {
+  const _ReaderTopBar({
+    required this.state,
+    required this.paper,
+    required this.onClose,
+    required this.onSettings,
+    required this.onChapters,
+  });
+
+  final ReaderState state;
+  final ReaderPaper paper;
+  final VoidCallback onClose;
+  final VoidCallback onSettings;
+  final VoidCallback onChapters;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: paper.background,
+      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+      child: SafeArea(
+        bottom: false,
+        child: Row(
           children: [
-            Container(
-              width: 40, height: 4,
-              margin: const EdgeInsets.only(top: 12, bottom: 8),
-              decoration: BoxDecoration(
-                color: Colors.grey[600],
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Chapters', style: Theme.of(context).textTheme.titleLarge),
+            IconButton(
+              tooltip: 'Close reader',
+              icon: const Icon(Icons.close_rounded),
+              color: paper.text,
+              onPressed: onClose,
             ),
             Expanded(
-              child: ListView.builder(
-                itemCount: ref.read(readerProvider(widget.workId)).totalChapters,
-                itemBuilder: (_, i) => ListTile(
-                  leading: CircleAvatar(child: Text('${i + 1}')),
-                  title: Text('Chapter ${i + 1}'),
-                  selected: i + 1 == ref.read(readerProvider(widget.workId)).currentChapter,
-                  onTap: () {
-                    Navigator.pop(context);
-                    ref.read(readerProvider(widget.workId).notifier).loadChapter(i + 1);
-                  },
-                ),
+              child: Text(
+                state.workTitle ?? 'Reader',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: paper.mutedText, fontSize: 14),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Chapters',
+              icon: const Icon(Icons.list_rounded),
+              color: paper.text,
+              onPressed: onChapters,
+            ),
+            IconButton(
+              tooltip: 'Reading settings',
+              icon: const Icon(Icons.text_fields_rounded),
+              color: paper.text,
+              onPressed: onSettings,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Barra inferior: progreso de la obra y tiempo restante real del capítulo.
+class _ReaderBottomBar extends StatelessWidget {
+  const _ReaderBottomBar({
+    required this.state,
+    required this.settings,
+    required this.paper,
+  });
+
+  final ReaderState state;
+  final SettingsEntity settings;
+  final ReaderPaper paper;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = state.totalChapters > 0
+        ? (state.currentChapter / state.totalChapters).clamp(0.0, 1.0)
+        : 0.0;
+    final words = state.currentWordCount;
+
+    return Container(
+      color: paper.background,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinearProgressIndicator(
+              value: progress,
+              minHeight: 2,
+              backgroundColor: paper.outline,
+              valueColor: AlwaysStoppedAnimation(paper.accent),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                UiConstants.spaceLg,
+                UiConstants.spaceSm,
+                UiConstants.spaceLg,
+                UiConstants.spaceSm,
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    '${state.currentChapter}/${state.totalChapters > 0 ? state.totalChapters : '?'}',
+                    style: TextStyle(color: paper.mutedText, fontSize: 12),
+                  ),
+                  const Spacer(),
+                  if (settings.readerShowTimeRemaining && words > 0)
+                    Text(
+                      '${TextUtils.readingTime(words)} left',
+                      style: TextStyle(color: paper.mutedText, fontSize: 12),
+                    ),
+                ],
               ),
             ),
           ],
@@ -308,47 +482,168 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       ),
     );
   }
-
-  String _getChapterText(ReaderState state) {
-    if (state.chapters.isEmpty) return '';
-    final chapter = state.chapters.where((c) {
-      return c.valueOrNull?.number == state.currentChapter;
-    }).firstOrNull?.valueOrNull;
-    return chapter?.text ?? '';
-  }
-
-  Color _getReaderBackground(SettingsEntity settings) {
-    if (settings.useAmoledDark) return Colors.black;
-    if (settings.useSepiaMode) return const Color(0xFFF5E6C8);
-    return Theme.of(context).scaffoldBackgroundColor;
-  }
-
-  Color _getReaderTextColor(SettingsEntity settings) {
-    if (settings.useAmoledDark || settings.themeMode == ThemeMode.dark) {
-      return const Color(0xFFE6EDF3);
-    }
-    if (settings.useSepiaMode) return const Color(0xFF1F2328);
-    return const Color(0xFF1F2328);
-  }
 }
 
-class _ChapterButton extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
+/// Fin del capítulo: navegación hacia atrás, adelante o cierre.
+class _ChapterEnd extends StatelessWidget {
+  const _ChapterEnd({
+    required this.isLast,
+    required this.paper,
+    this.onPrevious,
+    this.onNext,
+    this.onFinish,
+  });
 
-  const _ChapterButton({required this.label, required this.icon, required this.onTap});
+  final bool isLast;
+  final ReaderPaper paper;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+  final VoidCallback? onFinish;
 
   @override
   Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    final onPaper = paper.brightness == Brightness.dark
+        ? Colors.black
+        : Colors.white;
+    return Column(
+      children: [
+        Text(
+          '— End of chapter —',
+          style: TextStyle(
+            color: paper.mutedText,
+            fontSize: 13,
+            fontStyle: FontStyle.italic,
+          ),
+        ),
+        const SizedBox(height: UiConstants.spaceLg),
+        if (isLast && onFinish != null)
+          FilledButton.icon(
+            onPressed: onFinish,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('Finish this work'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(UiConstants.minTapTarget),
+              backgroundColor: paper.accent,
+              foregroundColor: onPaper,
+            ),
+          ),
+        if ((onPrevious != null || onNext != null)) ...[
+          const SizedBox(height: UiConstants.spaceMd),
+          Row(
+            children: [
+              if (onPrevious != null)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onPrevious,
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    label: const Text('Previous'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: paper.text,
+                      side: BorderSide(color: paper.outline),
+                      minimumSize: const Size.fromHeight(
+                        UiConstants.minTapTarget,
+                      ),
+                    ),
+                  ),
+                ),
+              if (onPrevious != null && onNext != null)
+                const SizedBox(width: UiConstants.spaceMd),
+              if (onNext != null)
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: onNext,
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    label: const Text('Next'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: paper.accent,
+                      foregroundColor: onPaper,
+                      minimumSize: const Size.fromHeight(
+                        UiConstants.minTapTarget,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Zona táctil invisible en el borde para cambiar de capítulo.
+class _EdgeTap extends StatelessWidget {
+  const _EdgeTap({
+    required this.icon,
+    required this.paper,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final ReaderPaper paper;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Center(
+        child: Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: paper.text.withValues(alpha: 0.06),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: paper.mutedText, size: 20),
+        ),
       ),
+    );
+  }
+}
+
+/// Lista de capítulos del lector.
+class ChapterListSheet extends StatelessWidget {
+  const ChapterListSheet({
+    super.key,
+    required this.totalChapters,
+    required this.currentChapter,
+    required this.onSelect,
+  });
+
+  final int totalChapters;
+  final int currentChapter;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SheetHeader(title: 'Chapters'),
+        if (totalChapters <= 0)
+          const Padding(
+            padding: EdgeInsets.all(UiConstants.spaceXl),
+            child: Text('AO3 did not report the chapter count for this work'),
+          )
+        else
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: totalChapters,
+              itemBuilder: (context, index) {
+                final number = index + 1;
+                return ListTile(
+                  selected: number == currentChapter,
+                  leading: CircleAvatar(child: Text('$number')),
+                  title: Text('Chapter $number'),
+                  onTap: () => onSelect(number),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }

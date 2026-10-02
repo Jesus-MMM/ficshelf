@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-
 class TextUtils {
   TextUtils._();
 
@@ -53,15 +51,5 @@ class TextUtils {
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
-  }
-
-  static Color? ratingColor(String? rating) {
-    if (rating == null) return null;
-    final r = rating.toLowerCase();
-    if (r.contains('general') || r.contains('g')) return const Color(0xFF2EA043);
-    if (r.contains('teen') || r.contains('t')) return const Color(0xFFD29922);
-    if (r.contains('mature') || r.contains('m')) return const Color(0xFFF85149);
-    if (r.contains('explicit') || r.contains('e')) return const Color(0xFFDA3633);
-    return null;
   }
 }

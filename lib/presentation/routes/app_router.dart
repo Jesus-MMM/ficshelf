@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/extensions/context_extensions.dart';
 import '../pages/splash/splash_page.dart';
 import '../pages/login/login_page.dart';
 import '../pages/home/home_page.dart';
@@ -21,38 +22,36 @@ final GlobalKey<NavigatorState> _shellNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'shell',
 );
 
+/// Rutas de la app.
+///
+/// Estructura: cinco pestañas (Inicio, Buscar, Biblioteca, Historial,
+/// Ajustes) dentro de un [ShellRoute] con barra inferior, y páginas de detalle
+/// (obra, lector, descargas, perfil) en el navegador raíz: se abren encima de
+/// todo y se cierran volviendo atrás, como en cualquier app de lectura.
 final appRouter = GoRouter(
   navigatorKey: _rootNavigatorKey,
   initialLocation: '/splash',
   routes: [
     GoRoute(path: '/splash', builder: (context, state) => const SplashPage()),
     GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
-    GoRoute(path: '/cloudflare-gate', builder: (context, state) => const CloudflareGatePage()),
+    GoRoute(
+      path: '/cloudflare-gate',
+      builder: (context, state) => const CloudflareGatePage(),
+    ),
+
     ShellRoute(
       navigatorKey: _shellNavigatorKey,
-      builder: (context, state, child) => HomeShell(child: child),
+      builder: (context, state, child) =>
+          HomeShell(location: state.uri.path, child: child),
       routes: [
         GoRoute(path: '/home', builder: (context, state) => const HomePage()),
         GoRoute(
           path: '/search',
           builder: (context, state) => const SearchPage(),
-          routes: [
-            GoRoute(
-              path: ':workId',
-              builder: (context, state) {
-                final workId = int.parse(state.pathParameters['workId']!);
-                return StoryDetailPage(workId: workId);
-              },
-            ),
-          ],
         ),
         GoRoute(
           path: '/library',
           builder: (context, state) => const LibraryPage(),
-        ),
-        GoRoute(
-          path: '/downloads',
-          builder: (context, state) => const DownloadsPage(),
         ),
         GoRoute(
           path: '/history',
@@ -62,166 +61,157 @@ final appRouter = GoRouter(
           path: '/settings',
           builder: (context, state) => const SettingsPage(),
         ),
-        GoRoute(
-          path: '/profile',
-          builder: (context, state) => const ProfilePage(),
-        ),
       ],
     ),
+
+    // Detalle de obra: entra desde varias pestañas, siempre a pantalla completa.
     GoRoute(
       path: '/work/:workId',
-      builder: (context, state) {
-        final workId = int.parse(state.pathParameters['workId']!);
-        return StoryDetailPage(workId: workId);
-      },
+      pageBuilder: (context, state) => _slideUpPage(
+        state: state,
+        child: StoryDetailPage(workId: _parseWorkId(state)),
+      ),
     ),
+
+    // Lector: sin transición llamativa, el texto ya es el protagonista.
     GoRoute(
       path: '/reader/:workId/:chapter',
-      builder: (context, state) {
-        final workId = int.parse(state.pathParameters['workId']!);
-        final chapter = int.parse(state.pathParameters['chapter']!);
-        return ReaderPage(workId: workId, initialChapter: chapter);
-      },
+      pageBuilder: (context, state) => _fadePage(
+        state: state,
+        child: ReaderPage(
+          workId: _parseWorkId(state),
+          initialChapter:
+              int.tryParse(state.pathParameters['chapter'] ?? '') ?? 1,
+        ),
+      ),
+    ),
+
+    GoRoute(
+      path: '/downloads',
+      pageBuilder: (context, state) =>
+          _slideUpPage(state: state, child: const DownloadsPage()),
+    ),
+    GoRoute(
+      path: '/profile',
+      pageBuilder: (context, state) =>
+          _slideUpPage(state: state, child: const ProfilePage()),
     ),
   ],
 );
 
-class HomeShell extends ConsumerStatefulWidget {
-  final Widget child;
-  const HomeShell({super.key, required this.child});
+/// Un id de obra inválido no debe tumbar la app: se cae en la pantalla de
+/// error con reintento en lugar de lanzar al parsear.
+int _parseWorkId(GoRouterState state) =>
+    int.tryParse(state.pathParameters['workId'] ?? '') ?? -1;
 
-  @override
-  ConsumerState<HomeShell> createState() => _HomeShellState();
+CustomTransitionPage<void> _slideUpPage({
+  required GoRouterState state,
+  required Widget child,
+}) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: const Duration(milliseconds: 280),
+    reverseTransitionDuration: const Duration(milliseconds: 220),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.04),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
-  @override
-  void initState() {
-    super.initState();
-  }
+CustomTransitionPage<void> _fadePage({
+  required GoRouterState state,
+  required Widget child,
+}) {
+  return CustomTransitionPage<void>(
+    key: state.pageKey,
+    child: child,
+    transitionDuration: const Duration(milliseconds: 220),
+    reverseTransitionDuration: const Duration(milliseconds: 180),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+        FadeTransition(opacity: animation, child: child),
+  );
+}
+
+/// Pestañas de la barra inferior.
+enum AppTab {
+  home('/home', Icons.home_outlined, Icons.home_rounded, 'Home'),
+  search('/search', Icons.search_rounded, Icons.search_rounded, 'Search'),
+  library(
+    '/library',
+    Icons.local_library_outlined,
+    Icons.local_library_rounded,
+    'Library',
+  ),
+  history('/history', Icons.history_rounded, Icons.history_rounded, 'History'),
+  settings('/settings', Icons.tune_rounded, Icons.tune_rounded, 'Settings');
+
+  const AppTab(this.path, this.icon, this.selectedIcon, this.label);
+
+  final String path;
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+}
+
+/// Contenedor de las pestañas.
+///
+/// Recibe la ruta actual desde el router en lugar de leer
+/// `GoRouterState.of(context)`: así el resaltado es correcto también cuando la
+/// navegación ocurre desde una página a pantalla completa.
+class HomeShell extends ConsumerWidget {
+  const HomeShell({super.key, required this.child, required this.location});
+
+  final Widget child;
+  final String location;
 
   @override
-  void dispose() {
-    super.dispose();
-  }
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selectedIndex = _selectedIndex;
 
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: widget.child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _calculateSelectedIndex(context),
-        onDestinationSelected: (index) => _onItemTapped(index, context),
-        backgroundColor: colorScheme.surface,
-        indicatorColor: colorScheme.primaryContainer,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
+      body: child,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: context.colorScheme.outlineVariant),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.search_outlined),
-            selectedIcon: Icon(Icons.search),
-            label: 'Search',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.library_books_outlined),
-            selectedIcon: Icon(Icons.library_books),
-            label: 'Library',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.download_outlined),
-            selectedIcon: Icon(Icons.download),
-            label: 'Downloads',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.more_horiz),
-            selectedIcon: Icon(Icons.more_horiz),
-            label: 'More',
-          ),
-        ],
-      ),
-    );
-  }
-
-  int _calculateSelectedIndex(BuildContext context) {
-    final location = GoRouterState.of(context).uri.toString();
-    if (location.startsWith('/search')) return 1;
-    if (location.startsWith('/library')) return 2;
-    if (location.startsWith('/downloads')) return 3;
-    if (location.startsWith('/history') ||
-        location.startsWith('/settings') ||
-        location.startsWith('/profile')) {
-      return 4;
-    }
-    return 0;
-  }
-
-  void _onItemTapped(int index, BuildContext context) {
-    switch (index) {
-      case 0:
-        context.go('/home');
-      case 1:
-        context.go('/search');
-      case 2:
-        context.go('/library');
-      case 3:
-        context.go('/downloads');
-      case 4:
-        _showMoreMenu(context);
-    }
-  }
-
-  void _showMoreMenu(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(top: 12, bottom: 8),
-              decoration: BoxDecoration(
-                color: Colors.grey[600],
-                borderRadius: BorderRadius.circular(2),
+        ),
+        child: NavigationBar(
+          selectedIndex: selectedIndex,
+          onDestinationSelected: (index) =>
+              context.go(AppTab.values[index].path),
+          destinations: [
+            for (final tab in AppTab.values)
+              NavigationDestination(
+                icon: Icon(tab.icon),
+                selectedIcon: Icon(tab.selectedIcon),
+                label: tab.label,
+                tooltip: tab.label,
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.history),
-              title: const Text('History'),
-              onTap: () {
-                context.pop();
-                context.go('/history');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.person),
-              title: const Text('Profile'),
-              onTap: () {
-                context.pop();
-                context.go('/profile');
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.settings),
-              title: const Text('Settings'),
-              onTap: () {
-                context.pop();
-                context.go('/settings');
-              },
-            ),
-            const SizedBox(height: 16),
           ],
         ),
       ),
     );
+  }
+
+  int get _selectedIndex {
+    for (var i = 0; i < AppTab.values.length; i++) {
+      if (location.startsWith(AppTab.values[i].path)) return i;
+    }
+    return 0;
   }
 }

@@ -1,0 +1,465 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../core/constants/ui_constants.dart';
+import '../../../core/extensions/context_extensions.dart';
+import '../../../core/errors/result.dart';
+import '../../../core/theme/typography.dart';
+import '../../../core/utils/text_utils.dart';
+import '../../../domain/entities/reading_history_entity.dart';
+import '../../../domain/entities/work_entity.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/history_provider.dart';
+import '../../providers/home_provider.dart';
+import '../../widgets/common/app_states.dart';
+import '../../widgets/common/responsive_content.dart';
+import '../../widgets/common/section_header.dart';
+import '../../widgets/common/skeletons.dart';
+import '../../widgets/work/work_card.dart';
+import '../../widgets/work/work_result_card.dart';
+
+/// Contenido de Inicio, separado de la página para que esqueleto, error y
+/// datos sean tres estados equivalentes y no tres ramas del mismo `build`.
+class HomeView extends ConsumerWidget {
+  const HomeView({super.key, required this.state});
+
+  final HomeState state;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isAuthenticated = ref.watch(isAuthenticatedProvider);
+
+    // Sin sesión y sin datos no tiene sentido un "estado vacío de biblioteca":
+    // lo útil es poder entrar. Con sesión, el camino es buscar.
+    if (state.isEmpty) {
+      return isAuthenticated
+          ? _EmptyLibrary(onSearch: () => context.go('/search'))
+          : ListView(
+              padding: const EdgeInsets.all(UiConstants.pagePadding),
+              children: [
+                const _Greeting(isAuthenticated: false),
+                const SizedBox(height: UiConstants.spaceLg),
+                const _SignInBanner(),
+                const SizedBox(height: UiConstants.spaceLg),
+                const _QuickActions(),
+              ],
+            );
+    }
+
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: ResponsiveContent(
+            child: _Greeting(isAuthenticated: isAuthenticated),
+          ),
+        ),
+        if (!isAuthenticated)
+          SliverToBoxAdapter(
+            child: ResponsiveContent(
+              child: const Padding(
+                padding: EdgeInsets.fromLTRB(
+                  UiConstants.pagePadding,
+                  0,
+                  UiConstants.pagePadding,
+                  UiConstants.spaceLg,
+                ),
+                child: _SignInBanner(),
+              ),
+            ),
+          ),
+        const SliverToBoxAdapter(
+          child: ResponsiveContent(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: UiConstants.pagePadding,
+              ),
+              child: _QuickActions(),
+            ),
+          ),
+        ),
+        if (state.continueReading.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: SectionHeader(
+              title: 'Continue reading',
+              subtitle: 'Pick up where you left off',
+              actionLabel: 'See all',
+              onAction: () => context.go('/history'),
+              padding: const EdgeInsets.fromLTRB(
+                UiConstants.pagePadding,
+                UiConstants.sectionPadding,
+                UiConstants.pagePadding,
+                UiConstants.spaceMd,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: ResponsiveContent(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: UiConstants.pagePadding,
+                ),
+                child: Column(
+                  children: [
+                    for (final entry in state.continueReading.take(3)) ...[
+                      _ContinueReadingItem(entry: entry),
+                      const SizedBox(height: UiConstants.spaceSm),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (state.favorites.isNotEmpty) ...[
+          SliverToBoxAdapter(
+            child: SectionHeader(
+              title: 'Favorites',
+              actionLabel: 'Library',
+              onAction: () => context.go('/library'),
+              padding: const EdgeInsets.fromLTRB(
+                UiConstants.pagePadding,
+                UiConstants.sectionPadding,
+                UiConstants.pagePadding,
+                UiConstants.spaceMd,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(child: _FavoritesRail(works: state.favorites)),
+        ],
+        if (state.recentHistory.isNotEmpty) ...[
+          const SliverToBoxAdapter(
+            child: SectionHeader(
+              title: 'Recently read',
+              actionLabel: 'History',
+              padding: EdgeInsets.fromLTRB(
+                UiConstants.pagePadding,
+                UiConstants.sectionPadding,
+                UiConstants.pagePadding,
+                UiConstants.spaceMd,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: ResponsiveContent(
+              child: Column(
+                children: [
+                  for (final entry in state.recentHistory.take(6)) ...[
+                    _RecentItem(entry: entry),
+                    const SizedBox(height: UiConstants.spaceSm),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: UiConstants.spaceXl)),
+      ],
+    );
+  }
+}
+
+class _Greeting extends StatelessWidget {
+  const _Greeting({required this.isAuthenticated});
+
+  final bool isAuthenticated;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        UiConstants.pagePadding,
+        UiConstants.spaceLg,
+        UiConstants.spaceSm,
+        UiConstants.spaceLg,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'FicShelf',
+                  style: AppTypography.display(
+                    fontSize: 26,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isAuthenticated
+                      ? 'Your library, ready to continue'
+                      : 'Read and discover fanfiction',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.person_outline_rounded),
+            tooltip: 'Profile',
+            onPressed: () => context.push('/profile'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.tune_rounded),
+            tooltip: 'Settings',
+            onPressed: () => context.go('/settings'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Aviso de sesión: sólo aparece si el usuario no ha iniciado sesión.
+class _SignInBanner extends StatelessWidget {
+  const _SignInBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return Card(
+      color: context.colorScheme.primaryContainer.withValues(alpha: 0.45),
+      elevation: 0,
+      child: Padding(
+        padding: const EdgeInsets.all(UiConstants.cardPadding),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Sign in to AO3', style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Sync bookmarks and keep your session between devices',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: UiConstants.spaceMd),
+            FilledButton.tonal(
+              onPressed: () => context.push('/login'),
+              child: const Text('Sign in'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Atajos a las tres secciones que más se usan.
+class _QuickActions extends StatelessWidget {
+  const _QuickActions();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _QuickAction(
+            icon: Icons.search_rounded,
+            label: 'Search',
+            onTap: () => context.go('/search'),
+          ),
+        ),
+        const SizedBox(width: UiConstants.spaceMd),
+        Expanded(
+          child: _QuickAction(
+            icon: Icons.local_library_outlined,
+            label: 'Library',
+            onTap: () => context.go('/library'),
+          ),
+        ),
+        const SizedBox(width: UiConstants.spaceMd),
+        Expanded(
+          child: _QuickAction(
+            icon: Icons.download_outlined,
+            label: 'Downloads',
+            onTap: () => context.push('/downloads'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return Card(
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            vertical: UiConstants.spaceMd,
+            horizontal: UiConstants.spaceSm,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: theme.colorScheme.primary),
+              const SizedBox(height: UiConstants.spaceXs),
+              Text(
+                label,
+                style: theme.textTheme.labelMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContinueReadingItem extends ConsumerWidget {
+  const _ContinueReadingItem({required this.entry});
+
+  final ReadingHistoryEntity entry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ContinueReadingCard(
+      workId: entry.workId,
+      workTitle: entry.workTitle,
+      chapterNumber: entry.chapterNumber,
+      lastReadAt: entry.lastReadAt,
+      onTap: () =>
+          context.push('/reader/${entry.workId}/${entry.chapterNumber}'),
+      onRemove: () => _remove(context, ref),
+    );
+  }
+
+  Future<void> _remove(BuildContext context, WidgetRef ref) async {
+    final result = await ref
+        .read(historyRepositoryProvider)
+        .deleteReadingEntry(entry.id);
+    if (!context.mounted) return;
+
+    if (result is Failure<void>) {
+      context.showSnackBar('Could not remove this entry', isError: true);
+      return;
+    }
+    ref
+      ..invalidate(readingHistoryProvider)
+      ..invalidate(continueReadingProvider)
+      ..invalidate(homeProvider);
+    context.showSnackBar('Removed from history');
+  }
+}
+
+class _FavoritesRail extends StatelessWidget {
+  const _FavoritesRail({required this.works});
+
+  final List<WorkEntity> works;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: RailMetrics.cardHeight,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(
+          horizontal: UiConstants.pagePadding,
+        ),
+        itemCount: works.length,
+        separatorBuilder: (_, _) => const SizedBox(width: UiConstants.spaceMd),
+        itemBuilder: (context, index) {
+          final work = works[index];
+          return WorkRailCard(
+            work: work,
+            onTap: () => context.push('/work/${work.id}'),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _RecentItem extends StatelessWidget {
+  const _RecentItem({required this.entry});
+
+  final ReadingHistoryEntity entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final isCompleted = entry.completed;
+    return WorkSummaryTile(
+      title: entry.workTitle ?? 'Work ${entry.workId}',
+      subtitle: 'Chapter ${entry.chapterNumber}',
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: isCompleted
+              ? context.palette.success.withValues(alpha: 0.12)
+              : theme.colorScheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(UiConstants.smallBorderRadius),
+        ),
+        child: Icon(
+          isCompleted ? Icons.check_rounded : Icons.menu_book_outlined,
+          size: 20,
+          color: isCompleted
+              ? context.palette.success
+              : theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      meta: Text(
+        TextUtils.timeAgo(entry.lastReadAt),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      onTap: () =>
+          context.push('/reader/${entry.workId}/${entry.chapterNumber}'),
+    );
+  }
+}
+
+/// Estado inicial: la biblioteca está vacía, así que el camino útil es buscar.
+class _EmptyLibrary extends StatelessWidget {
+  const _EmptyLibrary({required this.onSearch});
+
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.only(top: UiConstants.spaceXl),
+      children: [
+        AppEmptyView(
+          icon: Icons.local_library_outlined,
+          title: 'Your library is empty',
+          message:
+              'Search AO3 and mark works as favorite to find them here, together with your '
+              'reading history.',
+          actionLabel: 'Search works',
+          onAction: onSearch,
+        ),
+      ],
+    );
+  }
+}
