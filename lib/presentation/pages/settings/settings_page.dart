@@ -1,20 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/constants/translation_constants.dart';
 import '../../../core/constants/ui_constants.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/colors.dart';
 import '../../../domain/entities/settings_entity.dart';
+import '../../../domain/entities/translation_entity.dart';
 import '../../providers/database_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/history_provider.dart';
 import '../../providers/search_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../providers/translation_provider.dart';
 import '../../providers/work_provider.dart';
 import '../../widgets/common/app_sheet.dart';
 import '../../widgets/common/section_header.dart';
 import '../../widgets/common/skeletons.dart';
+import '../../widgets/reader/language_picker_sheet.dart';
 import '../../widgets/reader/reader_settings_sheet.dart';
 
 /// Ajustes de la app.
@@ -270,6 +274,60 @@ class _SettingsBody extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: UiConstants.spaceXl),
+        const SectionHeader(
+          title: 'Translation',
+          subtitle: 'Machine translation with an external provider',
+        ),
+        _SettingsGroup(
+          children: [
+            SwitchListTile(
+              title: const Text('Translate automatically'),
+              subtitle: const Text('Each chapter is translated as you open it'),
+              value: settings.translationAutoTranslate,
+              onChanged: (v) => update((s) => s.copyWith(translationAutoTranslate: v)),
+            ),
+            _TileDivider(),
+            ListTile(
+              leading: const Icon(Icons.translate_rounded),
+              title: const Text('Provider'),
+              subtitle: Text(settings.translationProvider.label),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _pickProvider(context, ref),
+            ),
+            _TileDivider(),
+            ListTile(
+              leading: const Icon(Icons.language_rounded),
+              title: const Text('Default target language'),
+              subtitle: Text(TranslationConstants.labelOf(settings.translationTargetLanguage)),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _pickTargetLanguage(context, ref),
+            ),
+            if (_needsCredentials(settings)) ...[
+              _TileDivider(),
+              _ApiKeyTile(provider: settings.translationProvider),
+            ],
+            if (settings.translationProvider == TranslationProvider.libreTranslate) ...[
+              _TileDivider(),
+              ListTile(
+                leading: const Icon(Icons.dns_outlined),
+                title: const Text('LibreTranslate server'),
+                subtitle: Text(settings.translationLibreEndpoint),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => _editLibreEndpoint(context, ref),
+              ),
+            ],
+            if (settings.translationProvider == TranslationProvider.deepl) ...[
+              _TileDivider(),
+              SwitchListTile(
+                title: const Text('Free plan'),
+                subtitle: const Text('Use the free DeepL endpoint with its monthly limit'),
+                value: settings.translationDeeplFreeTier,
+                onChanged: (v) => update((s) => s.copyWith(translationDeeplFreeTier: v)),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: UiConstants.spaceXl),
         OutlinedButton.icon(
           icon: const Icon(Icons.restart_alt_rounded),
           label: const Text('Reset all settings'),
@@ -277,6 +335,58 @@ class _SettingsBody extends ConsumerWidget {
         ),
         const SizedBox(height: UiConstants.pagePadding),
       ],
+    );
+  }
+
+  /// Si el proveedor seleccionado acepta credenciales.
+  ///
+  /// MyMemory queda fuera a propósito: no acepta clave y ofrecerla sería pedir
+  /// algo que no existe. En LibreTranslate es opcional, porque depende del
+  /// servidor configurado.
+  bool _needsCredentials(SettingsEntity settings) =>
+      settings.translationProvider.usesApiKey;
+
+  Future<void> _pickProvider(BuildContext context, WidgetRef ref) async {
+    final settings = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final selected = await AppSheet.show<TranslationProvider>(
+      context: context,
+      child: _ProviderPickerSheet(selected: settings.translationProvider),
+    );
+    if (selected == null || !context.mounted) return;
+    ref
+        .read(settingsProvider.notifier)
+        .updateSettings(settings.copyWith(translationProvider: selected));
+  }
+
+  Future<void> _pickTargetLanguage(BuildContext context, WidgetRef ref) async {
+    final settings = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    await LanguagePickerSheet.show(
+      context,
+      selected: settings.translationTargetLanguage,
+      onSelect: (code) => ref
+          .read(settingsProvider.notifier)
+          .updateSettings(settings.copyWith(translationTargetLanguage: code)),
+    );
+  }
+
+  Future<void> _editLibreEndpoint(BuildContext context, WidgetRef ref) async {
+    final settings = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final notifier = ref.read(settingsProvider.notifier);
+    final endpoint = await promptForText(
+      context,
+      title: 'LibreTranslate server',
+      subtitle: 'Any compatible server, self-hosted or public',
+      initial: settings.translationLibreEndpoint,
+      hint: TranslationConfig.defaultLibreEndpoint,
+      keyboardType: TextInputType.url,
+    );
+    if (endpoint == null || !context.mounted) return;
+    final trimmed = endpoint.trim();
+    notifier.updateSettings(
+      settings.copyWith(
+        translationLibreEndpoint:
+            trimmed.isEmpty ? TranslationConfig.defaultLibreEndpoint : trimmed,
+      ),
     );
   }
 
@@ -327,8 +437,249 @@ class _SettingsBody extends ConsumerWidget {
     // asíncrona de Hive: se sincroniza con el valor por defecto.
     final defaults = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
     ref.read(themeModeProvider.notifier).setThemeMode(defaults.themeMode);
+
+    // Las traducciones en memoria se quedan con la clave y el proveedor
+    // anteriores, así que también se descartan al reiniciar los ajustes.
+    ref.read(translationRepositoryProvider).clearCache();
+    ref.invalidate(translationApiKeyProvider);
+    ref.invalidate(chapterTranslationProvider);
     context.showSnackBar('Settings reset');
   }
+}
+
+/// Selector del proveedor de traducción.
+///
+/// Cada opción explica en una línea qué tiene de bueno y de malo, porque la
+/// diferencia entre "sin clave" y "con clave" y un límite diario son justo los
+/// datos que hacen falta para elegir y no se pueden intuir por el nombre.
+class _ProviderPickerSheet extends StatelessWidget {
+  const _ProviderPickerSheet({required this.selected});
+
+  final TranslationProvider selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SheetHeader(
+          title: 'Translation provider',
+          subtitle: 'Who translates your chapters',
+        ),
+        Flexible(
+          child: RadioGroup<TranslationProvider>(
+            groupValue: selected,
+            onChanged: (value) {
+              if (value != null) Navigator.of(context).pop(value);
+            },
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(
+                UiConstants.spaceXl,
+                0,
+                UiConstants.spaceXl,
+                UiConstants.spaceLg,
+              ),
+              children: [
+                for (final provider in TranslationProvider.values) ...[
+                  RadioListTile<TranslationProvider>(
+                    value: provider,
+                    contentPadding: EdgeInsets.zero,
+                    title: Row(
+                      children: [
+                        Flexible(child: Text(provider.label)),
+                        const SizedBox(width: UiConstants.spaceSm),
+                        if (provider.requiresApiKey)
+                          const _ProviderBadge(label: 'API key', isWarning: true)
+                        else if (provider.usesApiKey)
+                          const _ProviderBadge(label: 'Key optional')
+                        else
+                          const _ProviderBadge(label: 'No key needed'),
+                      ],
+                    ),
+                    subtitle: Text(provider.notes),
+                  ),
+                  if (provider != TranslationProvider.values.last)
+                    const Divider(height: 1),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Distintivo pequeño de la opción elegida en el selector de proveedor.
+class _ProviderBadge extends StatelessWidget {
+  const _ProviderBadge({required this.label, this.isWarning = false});
+
+  final String label;
+  final bool isWarning;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isWarning ? AppColors.warning : context.palette.success;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: UiConstants.spaceSm,
+        vertical: 2,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(UiConstants.chipBorderRadius),
+      ),
+      child: Text(
+        label,
+        style: context.textTheme.labelSmall?.copyWith(
+          color: color,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// Fila de la API key del proveedor.
+///
+/// La clave no está en los ajustes sino en el almacenamiento seguro, así que su
+/// estado se lee aquí en vez de en el cuerpo de la pantalla, y se invalida el
+/// notificador de traducción al cambiar: la clave se cachea para no consultar el
+/// almacén seguro en cada capítulo.
+class _ApiKeyTile extends ConsumerStatefulWidget {
+  const _ApiKeyTile({required this.provider});
+
+  final TranslationProvider provider;
+
+  @override
+  ConsumerState<_ApiKeyTile> createState() => _ApiKeyTileState();
+}
+
+class _ApiKeyTileState extends ConsumerState<_ApiKeyTile> {
+  String? _key;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final key = await ref
+        .read(secureStorageDataSourceProvider)
+        .getString(TranslationConstants.apiKeyStorageKey);
+    if (!mounted) return;
+    setState(() => _key = key);
+  }
+
+  Future<void> _edit() async {
+    final entered = await promptForText(
+      context,
+      title: '${widget.provider.label} API key',
+      subtitle: 'Stored only on this device. Leave it empty to remove it.',
+      initial: _key ?? '',
+      hint: 'Paste your key',
+      obscure: true,
+    );
+    if (entered == null || !mounted) return;
+
+    final trimmed = entered.trim();
+    final storage = ref.read(secureStorageDataSourceProvider);
+    if (trimmed.isEmpty) {
+      await storage.removeString(TranslationConstants.apiKeyStorageKey);
+    } else {
+      await storage.saveString(TranslationConstants.apiKeyStorageKey, trimmed);
+    }
+    if (!mounted) return;
+
+    // La clave se cachea en el notificador y las traducciones ya hechas se
+    // guardan por proveedor: sin esto, cambiar la clave no se notaría hasta
+    // reentrar en el lector.
+    ref.read(translationRepositoryProvider).clearCache();
+    ref.invalidate(translationApiKeyProvider);
+    ref.invalidate(chapterTranslationProvider);
+    setState(() => _key = trimmed.isEmpty ? null : trimmed);
+    context.showSnackBar(
+      trimmed.isEmpty ? 'API key removed' : 'API key saved',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasKey = _key != null && _key!.isNotEmpty;
+    return ListTile(
+      leading: const Icon(Icons.key_rounded),
+      title: Text('${widget.provider.label} API key'),
+      subtitle: Text(
+        hasKey
+            ? 'Saved in the secure storage of this device'
+            : widget.provider.requiresApiKey
+                ? 'Required by this provider'
+                : 'Optional, and only some servers ask for it',
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: _edit,
+    );
+  }
+}
+
+/// Pide un valor de texto en un diálogo.
+///
+/// Devuelve `null` si se cancela; un texto vacío es una respuesta válida (en el
+/// caso de la clave, quitarla).
+Future<String?> promptForText(
+  BuildContext context, {
+  required String title,
+  String? subtitle,
+  String initial = '',
+  String? hint,
+  bool obscure = false,
+  TextInputType? keyboardType,
+}) async {
+  final controller = TextEditingController(text: initial);
+  final result = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: controller,
+            autofocus: true,
+            obscureText: obscure,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: keyboardType,
+            decoration: InputDecoration(hintText: hint),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: UiConstants.spaceMd),
+            Text(
+              subtitle,
+              style: dialogContext.theme.textTheme.bodySmall?.copyWith(
+                color: dialogContext.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
 }
 
 /// Tarjeta con separadores internos coherentes.

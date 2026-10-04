@@ -6,18 +6,23 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/constants/translation_constants.dart';
 import '../../../core/constants/ui_constants.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/app_palette.dart';
+import '../../../core/theme/colors.dart';
 import '../../../core/theme/typography.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/settings_entity.dart';
+import '../../../domain/entities/translation_entity.dart';
 import '../../providers/reader_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/translation_provider.dart';
 import '../../widgets/common/app_sheet.dart';
 import '../../widgets/common/app_states.dart';
 import '../../widgets/common/skeletons.dart';
 import '../../widgets/reader/reader_settings_sheet.dart';
+import '../../widgets/reader/translation_sheet.dart';
 
 /// Lector de capítulos.
 ///
@@ -75,6 +80,24 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     await notifier.loadSavedProgress();
     if (!mounted) return;
     await notifier.loadChapter(widget.initialChapter);
+  }
+
+  /// Pide la traducción del capítulo actual si los ajustes lo piden.
+  ///
+  /// Es idempotente (ver `ChapterTranslationNotifier.sync`), así que se puede
+  /// llamar en cada cambio de capítulo o de configuración sin miedo a duplicar
+  /// peticiones.
+  void _syncTranslation() {
+    if (!mounted) return;
+    final state = ref.read(readerProvider(widget.workId));
+    unawaited(
+      ref
+          .read(chapterTranslationProvider(widget.workId).notifier)
+          .sync(
+            chapterNumber: state.currentChapter,
+            html: state.currentEntity?.text,
+          ),
+    );
   }
 
   void _onScroll() {
@@ -144,13 +167,41 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final state = ref.watch(readerProvider(widget.workId));
     final settings =
         ref.watch(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final translationState = ref.watch(chapterTranslationProvider(widget.workId));
     final notifier = ref.read(readerProvider(widget.workId).notifier);
     final paper = _paperFor(context, settings);
+
+    // Un cambio de idioma o de proveedor llega por los ajustes, sin pasar por el
+    // lector: se escucha aquí para volver a pedir la traducción al momento.
+    ref.listen<AsyncValue<SettingsEntity>>(settingsProvider, (previous, next) {
+      final after = next.valueOrNull;
+      if (after == null) return;
+      final before = previous?.valueOrNull;
+      // La primera vez que llegan los ajustes no hay nada con qué comparar, pero
+      // el capítulo puede llevar esperando traducción desde antes de que
+      // cargaran.
+      if (before == null) {
+        _syncTranslation();
+        return;
+      }
+      if (before.translationSourceLanguage != after.translationSourceLanguage ||
+          before.translationTargetLanguage != after.translationTargetLanguage ||
+          before.translationProvider != after.translationProvider) {
+        _syncTranslation();
+      }
+    });
+
+    // Cada capítulo nuevo se pide por separado: la traducción va por capítulo,
+    // no por obra.
+    ref.listen<ReaderState>(readerProvider(widget.workId), (previous, next) {
+      if (previous?.currentChapter != next.currentChapter) _syncTranslation();
+    });
 
     _maybeRestorePosition(state);
     _applySystemUi(settings);
 
     final chapter = state.currentEntity;
+    final translation = translationState.translationFor(state.currentChapter);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -179,6 +230,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                           onClose: () => context.pop(),
                           onSettings: () => ReaderSettingsSheet.show(context),
                           onChapters: () => _showChapterList(state),
+                          onTranslate: () => _showTranslation(state),
                         )
                         .animate()
                         .fadeIn(duration: UiConstants.fastAnimationDuration)
@@ -190,7 +242,27 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                       settings,
                       paper,
                       notifier,
-                      chapter?.text ?? '',
+                      // El capítulo traducido sustituye al original sólo si
+                      // existe: mientras llega, o si falla, se lee en su
+                      // idioma, que siempre es mejor que un hueco.
+                      translation?.html ?? chapter?.text ?? '',
+                      translation: translation,
+                      isTranslating: translationState.isTranslating(
+                        state.currentChapter,
+                      ),
+                      translationError:
+                          translationState.errorChapter == state.currentChapter
+                              ? translationState.error
+                              : null,
+                      onRetryTranslation: () => unawaited(
+                        ref
+                            .read(chapterTranslationProvider(widget.workId).notifier)
+                            .retranslate(
+                              chapterNumber: state.currentChapter,
+                              html: chapter?.text,
+                            ),
+                      ),
+                      onOpenTranslation: () => _showTranslation(state),
                     ),
                   ),
                   if (_showChrome)
@@ -242,8 +314,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     SettingsEntity settings,
     ReaderPaper paper,
     ReaderNotifier notifier,
-    String text,
-  ) {
+    String text, {
+    TranslatedChapter? translation,
+    required bool isTranslating,
+    required String? translationError,
+    required VoidCallback onRetryTranslation,
+    required VoidCallback onOpenTranslation,
+  }) {
     if (state.isLoading && state.currentEntity == null) {
       return ReaderSkeleton(paper: paper);
     }
@@ -298,6 +375,17 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   ),
                 ),
                 const SizedBox(height: UiConstants.spaceXl),
+                _TranslationStatus(
+                  paper: paper,
+                  isTranslating: isTranslating,
+                  translation: translation,
+                  targetLabel: TranslationConstants.shortLabelOf(
+                    settings.translationTargetLanguage,
+                  ),
+                  error: translationError,
+                  onRetry: onRetryTranslation,
+                  onTap: onOpenTranslation,
+                ),
                 Html(
                   data: text,
                   style: {
@@ -360,6 +448,15 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     );
   }
 
+  void _showTranslation(ReaderState state) {
+    TranslationSheet.show(
+      context,
+      workId: widget.workId,
+      chapterNumber: state.currentChapter,
+      chapterHtml: state.currentEntity?.text,
+    );
+  }
+
   /// El papel depende del tema y de las preferencias ya existentes.
   ReaderPaper _paperFor(BuildContext context, SettingsEntity settings) {
     final brightness = Theme.of(context).brightness;
@@ -387,6 +484,7 @@ class _ReaderTopBar extends StatelessWidget {
     required this.onClose,
     required this.onSettings,
     required this.onChapters,
+    required this.onTranslate,
   });
 
   final ReaderState state;
@@ -394,6 +492,7 @@ class _ReaderTopBar extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onSettings;
   final VoidCallback onChapters;
+  final VoidCallback onTranslate;
 
   @override
   Widget build(BuildContext context) {
@@ -423,6 +522,12 @@ class _ReaderTopBar extends StatelessWidget {
               icon: const Icon(Icons.list_rounded),
               color: paper.text,
               onPressed: onChapters,
+            ),
+            IconButton(
+              tooltip: 'Translate',
+              icon: const Icon(Icons.translate_rounded),
+              color: paper.text,
+              onPressed: onTranslate,
             ),
             IconButton(
               tooltip: 'Reading settings',
@@ -493,6 +598,123 @@ class _ReaderBottomBar extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Estado de la traducción del capítulo, justo encima del texto.
+///
+/// Es una línea discreta y no una alerta: traducir es una acción opcional sobre
+/// el texto que ya se está leyendo, así que sólo aparece cuando hay algo que
+/// decir (traduciendo, traducido o el error con su reintento).
+class _TranslationStatus extends StatelessWidget {
+  const _TranslationStatus({
+    required this.paper,
+    required this.isTranslating,
+    required this.translation,
+    required this.targetLabel,
+    required this.error,
+    required this.onRetry,
+    required this.onTap,
+  });
+
+  final ReaderPaper paper;
+  final bool isTranslating;
+  final TranslatedChapter? translation;
+
+  /// Idioma destino configurado. Se muestra mientras se traduce, cuando aún no
+  /// hay ningún resultado del que leerlo.
+  final String targetLabel;
+
+  final String? error;
+  final VoidCallback onRetry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isTranslating) {
+      return _row(
+        icon: null,
+        child: Row(
+          children: [
+            SizedBox(
+              width: UiConstants.smallIconSize,
+              height: UiConstants.smallIconSize,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                valueColor: AlwaysStoppedAnimation(paper.mutedText),
+              ),
+            ),
+            const SizedBox(width: UiConstants.spaceSm),
+            Text(
+              'Translating to $targetLabel',
+              style: TextStyle(color: paper.mutedText, fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (error != null) {
+      return _row(
+        icon: Icons.error_outline_rounded,
+        iconColor: AppColors.error,
+        child: Text(
+          error!,
+          style: TextStyle(color: paper.mutedText, fontSize: 12),
+        ),
+        trailing: TextButton(
+          onPressed: onRetry,
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, UiConstants.minTapTarget - 16),
+            padding: const EdgeInsets.symmetric(horizontal: UiConstants.spaceSm),
+          ),
+          child: const Text('Retry'),
+        ),
+      );
+    }
+
+    if (translation == null || translation!.isAlreadyInTarget) {
+      return const SizedBox.shrink();
+    }
+
+    return _row(
+      icon: Icons.translate_rounded,
+      child: Text(
+        '${TranslationConstants.shortLabelOf(translation!.sourceLanguage)} → '
+        '${TranslationConstants.shortLabelOf(translation!.targetLanguage)}'
+        ' · ${translation!.provider.label}',
+        style: TextStyle(color: paper.mutedText, fontSize: 12),
+      ),
+      trailing: TextButton(
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, UiConstants.minTapTarget - 16),
+          padding: const EdgeInsets.symmetric(horizontal: UiConstants.spaceSm),
+        ),
+        child: const Text('Change'),
+      ),
+    );
+  }
+
+  Widget _row({
+    IconData? icon,
+    Color? iconColor,
+    required Widget child,
+    Widget? trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: UiConstants.spaceMd),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: UiConstants.smallIconSize, color: iconColor ?? paper.mutedText),
+            const SizedBox(width: UiConstants.spaceXs),
+          ],
+          Expanded(child: child),
+          ?trailing,
+        ],
       ),
     );
   }

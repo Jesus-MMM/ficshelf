@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'translation_entity.dart';
+
 class SettingsEntity {
   final ThemeMode themeMode;
   final bool useAmoledDark;
@@ -26,6 +28,16 @@ class SettingsEntity {
   final bool ttsEnabled;
   final double ttsSpeed;
   final double ttsPitch;
+
+  // Traducción automática ------------------------------------------------------
+  // La clave del proveedor NO vive aquí: es una credencial y va al
+  // almacenamiento seguro (TranslationConstants.apiKeyStorageKey).
+  final bool translationAutoTranslate;
+  final TranslationProvider translationProvider;
+  final String translationSourceLanguage;
+  final String translationTargetLanguage;
+  final String translationLibreEndpoint;
+  final bool translationDeeplFreeTier;
 
   final bool notificationsEnabled;
   final bool notifyBookmarks;
@@ -58,6 +70,12 @@ class SettingsEntity {
     this.ttsEnabled = false,
     this.ttsSpeed = 1.0,
     this.ttsPitch = 1.0,
+    this.translationAutoTranslate = false,
+    this.translationProvider = TranslationProvider.google,
+    this.translationSourceLanguage = kAutoLanguage,
+    this.translationTargetLanguage = TranslationConfig.defaultTargetLanguage,
+    this.translationLibreEndpoint = TranslationConfig.defaultLibreEndpoint,
+    this.translationDeeplFreeTier = true,
     this.notificationsEnabled = true,
     this.notifyBookmarks = true,
     this.notifySubscriptions = true,
@@ -89,6 +107,12 @@ class SettingsEntity {
     bool? ttsEnabled,
     double? ttsSpeed,
     double? ttsPitch,
+    bool? translationAutoTranslate,
+    TranslationProvider? translationProvider,
+    String? translationSourceLanguage,
+    String? translationTargetLanguage,
+    String? translationLibreEndpoint,
+    bool? translationDeeplFreeTier,
     bool? notificationsEnabled,
     bool? notifyBookmarks,
     bool? notifySubscriptions,
@@ -119,6 +143,17 @@ class SettingsEntity {
         ttsEnabled: ttsEnabled ?? this.ttsEnabled,
         ttsSpeed: ttsSpeed ?? this.ttsSpeed,
         ttsPitch: ttsPitch ?? this.ttsPitch,
+        translationAutoTranslate:
+            translationAutoTranslate ?? this.translationAutoTranslate,
+        translationProvider: translationProvider ?? this.translationProvider,
+        translationSourceLanguage:
+            translationSourceLanguage ?? this.translationSourceLanguage,
+        translationTargetLanguage:
+            translationTargetLanguage ?? this.translationTargetLanguage,
+        translationLibreEndpoint:
+            translationLibreEndpoint ?? this.translationLibreEndpoint,
+        translationDeeplFreeTier:
+            translationDeeplFreeTier ?? this.translationDeeplFreeTier,
         notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
         notifyBookmarks: notifyBookmarks ?? this.notifyBookmarks,
         notifySubscriptions: notifySubscriptions ?? this.notifySubscriptions,

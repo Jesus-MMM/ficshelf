@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../domain/entities/translation_entity.dart';
+
 class AppSettings {
   final ThemeMode themeMode;
   final bool useAmoledDark;
@@ -26,6 +28,13 @@ class AppSettings {
   final bool ttsEnabled;
   final double ttsSpeed;
   final double ttsPitch;
+
+  final bool translationAutoTranslate;
+  final TranslationProvider translationProvider;
+  final String translationSourceLanguage;
+  final String translationTargetLanguage;
+  final String translationLibreEndpoint;
+  final bool translationDeeplFreeTier;
 
   final bool notificationsEnabled;
   final bool notifyBookmarks;
@@ -58,6 +67,12 @@ class AppSettings {
     this.ttsEnabled = false,
     this.ttsSpeed = 1.0,
     this.ttsPitch = 1.0,
+    this.translationAutoTranslate = false,
+    this.translationProvider = TranslationProvider.google,
+    this.translationSourceLanguage = kAutoLanguage,
+    this.translationTargetLanguage = TranslationConfig.defaultTargetLanguage,
+    this.translationLibreEndpoint = TranslationConfig.defaultLibreEndpoint,
+    this.translationDeeplFreeTier = true,
     this.notificationsEnabled = true,
     this.notifyBookmarks = true,
     this.notifySubscriptions = true,
@@ -89,6 +104,12 @@ class AppSettings {
         'ttsEnabled': ttsEnabled,
         'ttsSpeed': ttsSpeed,
         'ttsPitch': ttsPitch,
+        'translationAutoTranslate': translationAutoTranslate,
+        'translationProvider': translationProvider.name,
+        'translationSourceLanguage': translationSourceLanguage,
+        'translationTargetLanguage': translationTargetLanguage,
+        'translationLibreEndpoint': translationLibreEndpoint,
+        'translationDeeplFreeTier': translationDeeplFreeTier,
         'notificationsEnabled': notificationsEnabled,
         'notifyBookmarks': notifyBookmarks,
         'notifySubscriptions': notifySubscriptions,
@@ -123,6 +144,18 @@ class AppSettings {
         ttsEnabled: json['ttsEnabled'] as bool? ?? false,
         ttsSpeed: (json['ttsSpeed'] as num?)?.toDouble() ?? 1.0,
         ttsPitch: (json['ttsPitch'] as num?)?.toDouble() ?? 1.0,
+        // `TranslationProvider.parse` cae en Google si el nombre guardado no
+        // existe: los proveedores se añaden con el tiempo y una instalación
+        // vieja nunca debe quedarse sin traducir por ello.
+        translationAutoTranslate: json['translationAutoTranslate'] as bool? ?? false,
+        translationProvider:
+            TranslationProvider.parse(json['translationProvider'] as String?),
+        translationSourceLanguage: json['translationSourceLanguage'] as String? ?? kAutoLanguage,
+        translationTargetLanguage: json['translationTargetLanguage'] as String? ??
+            TranslationConfig.defaultTargetLanguage,
+        translationLibreEndpoint: json['translationLibreEndpoint'] as String? ??
+            TranslationConfig.defaultLibreEndpoint,
+        translationDeeplFreeTier: json['translationDeeplFreeTier'] as bool? ?? true,
         notificationsEnabled: json['notificationsEnabled'] as bool? ?? true,
         notifyBookmarks: json['notifyBookmarks'] as bool? ?? true,
         notifySubscriptions: json['notifySubscriptions'] as bool? ?? true,
@@ -154,6 +187,12 @@ class AppSettings {
     bool? ttsEnabled,
     double? ttsSpeed,
     double? ttsPitch,
+    bool? translationAutoTranslate,
+    TranslationProvider? translationProvider,
+    String? translationSourceLanguage,
+    String? translationTargetLanguage,
+    String? translationLibreEndpoint,
+    bool? translationDeeplFreeTier,
     bool? notificationsEnabled,
     bool? notifyBookmarks,
     bool? notifySubscriptions,
@@ -184,6 +223,17 @@ class AppSettings {
         ttsEnabled: ttsEnabled ?? this.ttsEnabled,
         ttsSpeed: ttsSpeed ?? this.ttsSpeed,
         ttsPitch: ttsPitch ?? this.ttsPitch,
+        translationAutoTranslate:
+            translationAutoTranslate ?? this.translationAutoTranslate,
+        translationProvider: translationProvider ?? this.translationProvider,
+        translationSourceLanguage:
+            translationSourceLanguage ?? this.translationSourceLanguage,
+        translationTargetLanguage:
+            translationTargetLanguage ?? this.translationTargetLanguage,
+        translationLibreEndpoint:
+            translationLibreEndpoint ?? this.translationLibreEndpoint,
+        translationDeeplFreeTier:
+            translationDeeplFreeTier ?? this.translationDeeplFreeTier,
         notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
         notifyBookmarks: notifyBookmarks ?? this.notifyBookmarks,
         notifySubscriptions: notifySubscriptions ?? this.notifySubscriptions,
