@@ -110,17 +110,31 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   }
 
   /// Restaura la posición guardada una vez que el capítulo ya está en pantalla.
+  ///
+  /// Se llama desde `build()`: tocar el controller aquí solo es seguro con el
+  /// capítulo ya renderizado. Mientras hay skeleton no existe el ListView y el
+  /// controller no está atado a ninguna scroll view (`hasClients == false`),
+  /// así que leer `position` lanzaba
+  /// "ScrollController not attached to any scroll views" justo al entrar al
+  /// lector cuando la obra tenía progreso guardado.
   void _maybeRestorePosition(ReaderState state) {
     final offset = ref
         .read(readerProvider(widget.workId).notifier)
         .positionToRestore;
     if (offset == null || _restoredForChapter == state.currentChapter) return;
-    if (offset > _scrollCtrl.position.maxScrollExtent) return;
+    // Sin capítulo en pantalla (skeleton o error) todavía no hay nada que
+    // restaurar: el build posterior, con el ListView ya montado, lo hará.
+    if (state.currentEntity == null) return;
 
     _restoredForChapter = state.currentChapter;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollCtrl.hasClients) return;
-      _scrollCtrl.jumpTo(offset);
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      // El extent real puede diferir del guardado (fuente, interlineado...):
+      // se recorta al máximo en vez de descartar la restauración.
+      final target = offset
+          .clamp(0.0, _scrollCtrl.position.maxScrollExtent)
+          .toDouble();
+      _scrollCtrl.jumpTo(target);
       context.showSnackBar('Resumed where you left off');
     });
   }

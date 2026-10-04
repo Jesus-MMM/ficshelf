@@ -26,7 +26,9 @@ dependencies:
   # Networking & Parsing
   dio: ^5.7.0
   cookie_jar: any
-  html: ^0.15.4
+  # Pinned: flutter_html 3.0.0 calls the internal top-level `matches()` from
+  # html/src/query_selector.dart, which was removed in html 0.15.7.
+  html: 0.15.6
   ao3: ^0.0.33
 
   # Caching & Images

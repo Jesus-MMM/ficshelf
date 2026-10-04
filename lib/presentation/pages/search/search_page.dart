@@ -57,7 +57,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   /// historial de scroll, y devuelve el foco al campo.
   void _clear() {
     _searchCtrl.clear();
-    _scrollCtrl.jumpTo(0);
+    // Sin resultados en pantalla el controller no está atado a ninguna
+    // scroll view: saltaría "not attached to any scroll views".
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
     ref.read(searchProvider.notifier).clear();
     _focusNode.requestFocus();
   }
