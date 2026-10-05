@@ -23,6 +23,7 @@ class LibraryRepositoryImpl implements LibraryRepository {
         id: item.workId,
         title: item.workTitle,
         authors: item.author != null ? [item.author!] : [],
+        complete: item.complete ?? false,
       )).toList());
     } catch (e) {
       return Failure(AppFailure('Failed to get favorites: $e'));
@@ -30,16 +31,22 @@ class LibraryRepositoryImpl implements LibraryRepository {
   }
 
   @override
-  Future<Result<void>> addFavorite(int workId) async {
+  Future<Result<void>> addFavorite(WorkEntity work) async {
     try {
       final exists = database.libraryBox.values
-          .any((item) => item.workId == workId && item.shelf == ShelfType.favorites);
+          .any((item) => item.workId == work.id && item.shelf == ShelfType.favorites);
       if (!exists) {
+        // Una sola clave para Hive y para LibraryItem.id: removeFromLibrary
+        // borra por id, y con dos uuid distintos no borraba nada.
+        final id = const Uuid().v4();
         await database.libraryBox.put(
-          const Uuid().v4(),
+          id,
           LibraryItem(
-            id: const Uuid().v4(),
-            workId: workId,
+            id: id,
+            workId: work.id,
+            workTitle: work.title,
+            author: work.authors.isNotEmpty ? work.authors.first : null,
+            complete: work.complete,
             shelf: ShelfType.favorites,
           ),
         );
@@ -145,6 +152,7 @@ class LibraryRepositoryImpl implements LibraryRepository {
         workId: item.workId,
         workTitle: item.workTitle,
         author: item.author,
+        complete: item.complete,
         shelf: _mapShelf(item.shelf),
         customTags: item.customTags,
         addedAt: item.addedAt,
@@ -165,6 +173,7 @@ class LibraryRepositoryImpl implements LibraryRepository {
           workId: item.workId,
           workTitle: item.workTitle,
           author: item.author,
+          complete: item.complete,
           shelf: _mapShelfEntity(item.shelf),
           customTags: item.customTags,
           notes: item.notes,
@@ -179,7 +188,15 @@ class LibraryRepositoryImpl implements LibraryRepository {
   @override
   Future<Result<void>> removeFromLibrary(String itemId) async {
     try {
+      // Clave e id son lo mismo en las filas nuevas; las escritas antes de que
+      // coincidieran sólo se encuentran comparando por id.
       await database.libraryBox.delete(itemId);
+      final legacyKeys = database.libraryBox.keys
+          .where((key) => database.libraryBox.get(key)?.id == itemId)
+          .toList();
+      for (final key in legacyKeys) {
+        await database.libraryBox.delete(key);
+      }
       return const Success(null);
     } catch (e) {
       return Failure(AppFailure('Failed to remove from library: $e'));
@@ -202,6 +219,7 @@ class LibraryRepositoryImpl implements LibraryRepository {
             workId: item.workId,
             workTitle: item.workTitle,
             author: item.author,
+            complete: item.complete,
             shelf: shelfEnum,
             customTags: item.customTags,
             notes: item.notes,

@@ -66,24 +66,28 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<Result<bool>> checkSavedCredentials() async {
+  Future<Result<UserEntity?>> checkSavedCredentials() async {
     try {
       final hasCreds = await secureStorage.hasCredentials();
-      if (hasCreds) {
-        final creds = await secureStorage.getCredentials();
-        final username = creds['username'];
-        final password = creds['password'];
-        if (username != null && password != null) {
-          final result = await login(username, password);
-          // Un fallo al revalidar la sesión no es un error de la app: se
-          // devuelve "no autenticado" y el usuario puede volver a entrar.
-          final isAuthenticated = result.when((data) => true, (error) => false);
-          return Success(isAuthenticated);
-        }
-      }
-      return Success(false);
+      if (!hasCreds) return const Success(null);
+
+      final creds = await secureStorage.getCredentials();
+      final username = creds['username'];
+      final password = creds['password'];
+      if (username == null || password == null) return const Success(null);
+
+      // Reutiliza login(), que además refresca las credenciales guardadas: el
+      // mismo camino sirve para el primer login y para el de arranque.
+      final result = await login(username, password);
+      final user = result.when(
+        (user) => user,
+        // Un fallo al revalidar la sesión no es un error de la app: se
+        // devuelve "no autenticado" y el usuario puede volver a entrar.
+        (error) => null,
+      );
+      return Success(user);
     } catch (e) {
-      return Success(false);
+      return const Success(null);
     }
   }
 

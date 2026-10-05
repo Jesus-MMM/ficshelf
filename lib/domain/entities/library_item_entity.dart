@@ -5,6 +5,9 @@ class LibraryItemEntity {
   final int workId;
   final String? workTitle;
   final String? author;
+
+  /// Si la obra está terminada. `null` significa desconocido.
+  final bool? complete;
   final ShelfTypeEntity shelf;
   final List<String> customTags;
   final DateTime addedAt;
@@ -15,6 +18,7 @@ class LibraryItemEntity {
     required this.workId,
     this.workTitle,
     this.author,
+    this.complete,
     this.shelf = ShelfTypeEntity.readingList,
     this.customTags = const [],
     required this.addedAt,

@@ -37,17 +37,16 @@ class AuthStateNotifier extends StateNotifier<AsyncValue<UserEntity?>> {
     state = const AsyncValue.data(null);
   }
 
+  /// Revalida la sesión guardada al arrancar la app.
+  ///
+  /// El usuario se escribe siempre, exista o no: sin esto, una sesión válida
+  /// tras reiniciar dejaba el estado en `null` y la app arrancaba como invitado
+  /// con la sesión ya iniciada en el datasource.
   Future<void> checkAuth() async {
     final result = await _authRepository.checkSavedCredentials();
     result.when(
-      (isAuthed) {
-        if (!isAuthed) {
-          state = const AsyncValue.data(null);
-        }
-      },
-      (error) {
-        state = const AsyncValue.data(null);
-      },
+      (user) => state = AsyncValue.data(user),
+      (error) => state = const AsyncValue.data(null),
     );
   }
 }

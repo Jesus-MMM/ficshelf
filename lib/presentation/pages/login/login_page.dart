@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/ui_constants.dart';
+import '../../../core/errors/result.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/theme/typography.dart';
 import '../../providers/auth_provider.dart';
@@ -48,7 +49,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       context.pop(true);
       return;
     }
-    context.showSnackBar('Sign in failed. Check your credentials.');
+    // El mensaje distingue un rechazo de credenciales de un bloqueo de
+    // Cloudflare: mandar a revisar el password cuando el problema es el reto
+    // manda al usuario a un bucle sin salida.
+    final error = state.error;
+    final message = switch (error) {
+      AppFailure(:final message) when message.toLowerCase().contains('cloudflare') =>
+        'Blocked by Cloudflare. Complete the challenge and try again.',
+      AppFailure(:final message) when message.contains('rejected the credentials') =>
+        'Sign in failed. Check your username and password.',
+      _ => 'Sign in failed. Check your connection and try again.',
+    };
+    context.showSnackBar(message);
   }
 
   @override

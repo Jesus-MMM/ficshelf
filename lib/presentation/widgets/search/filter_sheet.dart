@@ -100,7 +100,12 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
       (_completed != null ? 1 : 0) +
       ((_minWords.text.trim().isNotEmpty || _maxWords.text.trim().isNotEmpty)
           ? 1
-          : 0);
+          : 0) +
+      // El orden también es un filtro cuando se sale del que la app aplica
+      // por defecto (kudos, descendente): es lo mismo que cuenta la pantalla
+      // de búsqueda, y así el encabezado no dice "No filters applied" con un
+      // sort puesto ni el Reset queda deshabilitado.
+      ((_sort != SearchSort.kudos || !_descending) ? 1 : 0);
 
   @override
   Widget build(BuildContext context) {
@@ -258,7 +263,10 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
       _maxWords.clear();
       _rating = null;
       _completed = null;
-      _sort = SearchSort.bestMatch;
+      // Por defecto la app ordena por kudos descendente (SearchFilters), no
+      // por relevancia: Reset tiene que devolver exactamente eso para que el
+      // contador vuelva a cero.
+      _sort = SearchSort.kudos;
       _descending = true;
     });
   }
@@ -266,18 +274,38 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
   void _apply() {
     final min = int.tryParse(_minWords.text.trim());
     final max = int.tryParse(_maxWords.text.trim());
+    final initial = widget.initial;
 
-    // Se construye un filtro nuevo en vez de copiar el anterior: así "Reset" y
-    // los valores vacíos pueden borrar de verdad lo que venía puesto.
+    // Se parte de los filtros que ya había y se sobreescriben los seis campos
+    // que edita la hoja: los que aún no tienen UI (título, autor, fandoms,
+    // rangos de hits/kudos…) viajan intactos para que ninguna edición los
+    // pierda. Los seis editados se escriben tal cual, nulos incluidos, para
+    // que "Any" y los campos vacíos borren de verdad lo que venía puesto.
     Navigator.of(context).pop(
       SearchFilters(
-        anyField: widget.initial.anyField,
+        anyField: initial.anyField,
+        title: initial.title,
+        author: initial.author,
+        fandoms: initial.fandoms,
+        characters: initial.characters,
+        relationships: initial.relationships,
+        tags: initial.tags,
+        language: initial.language,
         rating: _rating,
         completionStatus: _completed,
         minWords: min,
         maxWords: max,
+        minHits: initial.minHits,
+        maxHits: initial.maxHits,
+        minKudos: initial.minKudos,
+        maxKudos: initial.maxKudos,
+        minBookmarks: initial.minBookmarks,
+        maxBookmarks: initial.maxBookmarks,
+        minComments: initial.minComments,
+        maxComments: initial.maxComments,
         sortColumn: _sort.column,
         sortDirection: _descending ? 'desc' : 'asc',
+        page: 1,
       ),
     );
   }

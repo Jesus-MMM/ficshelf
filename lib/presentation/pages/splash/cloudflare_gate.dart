@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/webview_service.dart';
 import '../../../core/utils/webview_cookie_sync.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/database_provider.dart';
 import '../../providers/webview_provider.dart';
 
@@ -86,11 +87,19 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     }
   }
 
-  /// Pasa a la app: sincroniza sesión, apaga el gate (esta página se desmonta
-  /// y el WebView global en 1x1 toma el relevo con la misma sesión nativa) y
-  /// navega al home.
+  /// Pasa a la app: sincroniza sesión, revalida la sesión guardada, apaga el
+  /// gate (esta página se desmonta y el WebView global en 1x1 toma el relevo
+  /// con la misma sesión nativa) y navega al home.
   Future<void> _continue() async {
     await _syncNow();
+    // La revalidación va AQUÍ, no en el splash: es el primer punto donde la
+    // jarra de Dio tiene cf_clearance y el User-Agent del WebView, así que el
+    // re-login silencioso no vuelve a comerse el reto de Cloudflare.
+    try {
+      await ref.read(authStateProvider.notifier).checkAuth();
+    } on Object {
+      // Sin sesión guardada, o con la red en reto, la app arranca igual.
+    }
     if (mounted) {
       ref.read(gateActiveProvider.notifier).state = false;
       context.go('/home');

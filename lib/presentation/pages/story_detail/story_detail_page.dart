@@ -157,7 +157,7 @@ class _WorkAppBar extends ConsumerWidget {
       actions: [
         IconButton(
           tooltip: isFavorite ? 'Remove from favorites' : 'Add to favorites',
-          onPressed: () => toggleFavorite(context, ref, work.id),
+          onPressed: () => toggleFavorite(context, ref, work),
           icon: Icon(
             isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           ),
@@ -311,7 +311,7 @@ class _Actions extends ConsumerWidget {
         Tooltip(
           message: isFavorite ? 'Remove from favorites' : 'Add to favorites',
           child: IconButton.filledTonal(
-            onPressed: () => toggleFavorite(context, ref, work.id),
+            onPressed: () => toggleFavorite(context, ref, work),
             icon: Icon(
               isFavorite
                   ? Icons.favorite_rounded
@@ -338,9 +338,9 @@ class _Actions extends ConsumerWidget {
 Future<void> toggleFavorite(
   BuildContext context,
   WidgetRef ref,
-  int workId,
+  WorkEntity work,
 ) async {
-  final nowFavorite = await ref.read(favoriteControllerProvider).toggle(workId);
+  final nowFavorite = await ref.read(favoriteControllerProvider).toggle(work);
   if (!context.mounted) return;
   context.showSnackBar(switch (nowFavorite) {
     true => 'Added to favorites',

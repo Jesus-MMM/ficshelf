@@ -1,6 +1,6 @@
 import 'dart:developer' as dev;
-import 'dart:typed_data';
 import 'package:ao3/ao3.dart' as ao3;
+import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' show parse;
 import '../../../core/utils/trace.dart';
 import '../../models/work_model.dart';
@@ -53,11 +53,22 @@ class Ao3RemoteDataSource {
     _session = ao3.GuestSession();
   }
 
+  /// Fábrica de la sesión autenticada, sustituible en pruebas.
+  @visibleForTesting
+  ao3.Session Function(String username, String password) createAuthSession =
+      ao3.Session.new;
+
   Future<bool> login(String username, String password) async {
     try {
-      _authSession = ao3.Session(username, password);
-      await _authSession!.authenticate();
-      return _authSession!.isAuthed;
+      final authSession = createAuthSession(username, password);
+      // El gate ya resolvió Cloudflare para la sesión invitada: sin heredar
+      // sus cookies (cf_clearance) y su User-Agent, el login salía con una
+      // jarra virgen y Cloudflare devolvía el reto aunque las credenciales
+      // fueran buenas.
+      await adoptSessionState(from: _session, to: authSession);
+      _authSession = authSession;
+      await authSession.authenticate();
+      return authSession.isAuthed;
     } on ao3.LoginError catch (e) {
       throw AuthException(e.message, code: 'LOGIN_FAILED');
     } catch (e) {
@@ -65,10 +76,36 @@ class Ao3RemoteDataSource {
     }
   }
 
+  /// Copia el estado de red de una sesión AO3 a otra (cookies y User-Agent).
+  ///
+  /// `cf_clearance` es obligatoria cuando Cloudflare está delante y va ligada
+  /// al User-Agent: la sesión nueva debe salir con exactamente lo que el gate
+  /// ya aprobó.
+  @visibleForTesting
+  static Future<void> adoptSessionState({
+    required ao3.GuestSession? from,
+    required ao3.GuestSession to,
+  }) async {
+    if (from == null) return;
+    final uri = Uri.parse('https://archiveofourown.org/');
+
+    final ua = from.userAgent;
+    if (ua != null && ua.isNotEmpty) {
+      await to.setUserAgent(ua);
+    }
+    final cookies = await from.cookieJar.loadForRequest(uri);
+    if (cookies.isNotEmpty) {
+      await to.cookieJar.saveFromResponse(uri, cookies);
+    }
+  }
+
   Future<void> logout() async {
     _authSession?.dispose();
     _authSession = null;
-    _session = ao3.GuestSession();
+    // La sesión invitada se conserva: lleva las cookies de Cloudflare y el
+    // User-Agent alineado con el WebView. Recrearla dejaba el siguiente login
+    // expuesto al reto (jarra vacía) sin que _userAgentNeedsSync lo detectara.
+    _session ??= ao3.GuestSession();
   }
 
   Future<void> setSessionFromCookies(String cookieJar) async {

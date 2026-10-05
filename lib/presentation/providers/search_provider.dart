@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/errors/result.dart';
 import '../../core/utils/debouncer.dart';
@@ -99,7 +97,15 @@ class SearchNotifier extends StateNotifier<SearchState> {
   SearchRepository get _repository => _ref.read(searchRepositoryProvider);
 
   /// Lanza una búsqueda desde cero, aplicando [filters] como base.
-  Future<void> search(String query, {SearchFilters? filters}) async {
+  ///
+  /// Sólo graba en el historial cuando [saveToHistory] es verdadero: las
+  /// búsquedas intermedias con debounce disparan esto por cada tecla, y si
+  /// todas grabaran, "Recent searches" se llenaría de prefijos y repetidos.
+  Future<void> search(
+    String query, {
+    SearchFilters? filters,
+    bool saveToHistory = false,
+  }) async {
     final base = filters ?? state.filters ?? const SearchFilters();
     final effective = base.copyWith(
       anyField: query.trim().isNotEmpty ? query.trim() : base.anyField,
@@ -128,22 +134,23 @@ class SearchNotifier extends StateNotifier<SearchState> {
     final result = await _repository.searchWithTotal(effective);
     if (!mounted) return;
 
-    result.when(
-      (data) {
-        final works = data['results'] as List<WorkEntity>? ?? const [];
-        final total = data['totalResults'] as int? ?? 0;
-        state = state.copyWith(
-          results: works,
-          isLoading: false,
-          totalResults: total,
-          currentPage: 1,
-        );
-        recordSearch(query);
-      },
-      (error) {
-        state = state.copyWith(isLoading: false, error: error.message);
-      },
+    // Linear en vez de result.when(): el registro en el historial se espera
+    // dentro del mismo camino, para que submit() no acabe antes de grabar.
+    if (result is Failure<Map<String, dynamic>>) {
+      state = state.copyWith(isLoading: false, error: result.error.message);
+      return;
+    }
+
+    final data = (result as Success<Map<String, dynamic>>).data;
+    final works = data['results'] as List<WorkEntity>? ?? const [];
+    final total = data['totalResults'] as int? ?? 0;
+    state = state.copyWith(
+      results: works,
+      isLoading: false,
+      totalResults: total,
+      currentPage: 1,
     );
+    if (saveToHistory) await recordSearch(query);
   }
 
   /// Vuelve al estado en reposo manteniendo los filtros elegidos.
@@ -163,6 +170,9 @@ class SearchNotifier extends StateNotifier<SearchState> {
   }
 
   /// Aplica sólo los filtros conservando la consulta actual.
+  ///
+  /// No graba en el historial: la consulta ya está grabada de su envío, y
+  /// aplicar filtros no es una búsqueda nueva.
   Future<void> applyFilters(SearchFilters filters) => search(
     state.query,
     filters: filters.copyWith(anyField: filters.anyField),
@@ -171,6 +181,10 @@ class SearchNotifier extends StateNotifier<SearchState> {
   void debouncedSearch(String query) {
     _debouncer(() => search(query));
   }
+
+  /// Ejecuta una búsqueda como envío explícito del usuario (tecla de buscar):
+  /// es el único camino que alimenta el historial.
+  Future<void> submit(String query) => search(query, saveToHistory: true);
 
   Future<void> loadMore() async {
     if (!state.canLoadMore) return;
@@ -204,9 +218,26 @@ class SearchNotifier extends StateNotifier<SearchState> {
   }
 
   /// Guarda la consulta en el historial local, si el usuario lo tiene activado.
+  ///
+  /// Deduplica por consulta normalizada: la versión anterior de la misma
+  /// búsqueda se elimina y la nueva queda arriba, sin repetidos. Si el notifier
+  /// se ha desechado a mitad (app cerrada), se retira sin tocar providers.
   Future<void> saveSearchHistory(String query) async {
     final trimmed = query.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty || !mounted) return;
+
+    final existing = await _repository.getSearchHistory();
+    if (!mounted) return;
+    final normalized = trimmed.toLowerCase();
+    await existing.when((history) async {
+      for (final entry in history) {
+        if (entry.query.trim().toLowerCase() == normalized) {
+          await _repository.deleteSearchHistory(entry.id);
+        }
+      }
+    }, (error) => null);
+    if (!mounted) return;
+
     final result = await _repository.saveSearchHistory(
       SearchHistoryEntity(
         id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -214,16 +245,16 @@ class SearchNotifier extends StateNotifier<SearchState> {
         timestamp: DateTime.now(),
       ),
     );
-    if (result is Failure<void>) return;
+    if (result is Failure<void> || !mounted) return;
     _ref.invalidate(searchHistoryProvider);
   }
 
   /// Registra la consulta en el historial local si el usuario lo permite.
-  void recordSearch(String query) {
+  Future<void> recordSearch(String query) async {
     final enabled =
         _ref.read(settingsProvider).valueOrNull?.saveSearchHistory ?? true;
     if (!enabled) return;
-    unawaited(saveSearchHistory(query));
+    await saveSearchHistory(query);
   }
 
   Future<void> clearHistory() async {

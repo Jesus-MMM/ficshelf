@@ -80,16 +80,19 @@ class FavoriteController {
 
   /// Devuelve `true` si la obra ha quedado como favorita, `false` si se ha
   /// quitado. `null` si la operación falló.
-  Future<bool?> toggle(int workId) async {
+  ///
+  /// Recibe la entidad y no un id para que al marcar se guarden título, autor
+  /// y estado: es lo único que el favorito podrá mostrar después.
+  Future<bool?> toggle(WorkEntity work) async {
     final repository = _ref.read(libraryRepositoryProvider);
-    final isFavorite = await repository.isFavorite(workId);
+    final isFavorite = await repository.isFavorite(work.id);
     final wasFavorite = isFavorite.when((value) => value, (error) => false);
 
     final result = wasFavorite
-        ? await repository.removeFavorite(workId)
-        : await repository.addFavorite(workId);
+        ? await repository.removeFavorite(work.id)
+        : await repository.addFavorite(work);
     final succeeded = result is Success<void>;
-    if (succeeded) _invalidate(workId);
+    if (succeeded) _invalidate(work.id);
     return succeeded ? !wasFavorite : null;
   }
 

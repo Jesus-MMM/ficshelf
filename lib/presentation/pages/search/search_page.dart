@@ -75,7 +75,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _runSearch(String query) {
     if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
-    ref.read(searchProvider.notifier).search(query);
+    // Envío explícito: es lo que graba el historial, no cada tecla con debounce.
+    ref.read(searchProvider.notifier).submit(query);
   }
 
   /// Repite una consulta del historial desde el propio campo, para que lo que

@@ -82,7 +82,7 @@ class GuestSession {
 
   Future<Response> post(
     String url, {
-    Map<String, dynamic>? data,
+    dynamic data,
     Map<String, dynamic>? queryParameters,
     Map<String, dynamic>? headers,
     bool? followRedirects,
@@ -168,24 +168,63 @@ class Session extends GuestSession {
   }
 
   Future<void> authenticate() async {
-    String? authenticityToken = await getAuthenticityToken();
-    isAuthed = true;
-    final data = {
-      'user[login]': username,
-      'user[password]': password,
-      'authenticity_token': authenticityToken,
-    };
+    final authenticityToken = await getAuthenticityToken();
 
-    await post('https://archiveofourown.org/users/login',
-        queryParameters: data);
+    // Credenciales en el cuerpo del POST, como espera el formulario de AO3,
+    // y no en la query: por la URL el password acabaría en logs y proxies.
+    final body = Uri(
+      queryParameters: <String, String>{
+        'user[login]': username,
+        'user[password]': password,
+        'authenticity_token': authenticityToken,
+      },
+    ).query;
+    await post(
+      'https://archiveofourown.org/users/login',
+      data: body,
+      headers: const {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      },
+    );
+
+    // AO3 crea la sesión con la cookie `user_credentials`: sólo entonces el
+    // login es real. Antes se marcaba isAuthed sin mirar la respuesta, y un
+    // rechazo (contraseña incorrecta, reto de Cloudflare) parecía éxito.
+    final cookies = await cookieJar.loadForRequest(
+      Uri.parse('https://archiveofourown.org/'),
+    );
+    final hasSession = cookies.any((cookie) => cookie.name == 'user_credentials');
+    if (!hasSession) {
+      throw utils.LoginError(
+        'AO3 rejected the credentials for this login. '
+        'Check your username and password.',
+      );
+    }
+    isAuthed = true;
   }
 
-  Future<String?> getAuthenticityToken() async {
+  Future<String> getAuthenticityToken() async {
     Response response = await get(
         "https://archiveofourown.org/token_dispenser.json",
         responseType: ResponseType.json);
-    authenticityToken = response.data['token'];
-    return authenticityToken;
+    if (response.statusCode != 200 || response.data is! Map) {
+      // Cloudflare (o AO3) devolvió una página HTML en vez del token: leer
+      // `data['token']` sobre un String revienta con un TypeError sin mensaje
+      // útil para quien usa la app.
+      throw utils.LoginError(
+        'AO3 did not return an authenticity token: the request was blocked '
+        'by Cloudflare. Complete the challenge and try again.',
+      );
+    }
+    final token = response.data['token'];
+    if (token is! String || token.isEmpty) {
+      throw utils.LoginError(
+        'AO3 did not return an authenticity token: the response had no '
+        'token. Complete the Cloudflare challenge and try again.',
+      );
+    }
+    authenticityToken = token;
+    return token;
   }
 
   Future<int> get _subscriptionPages async {

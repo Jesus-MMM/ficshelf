@@ -1,5 +1,7 @@
+import 'package:ficshelf/core/theme/app_palette.dart';
 import 'package:ficshelf/domain/repositories/search_repository.dart';
 import 'package:ficshelf/presentation/widgets/search/filter_sheet.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -77,4 +79,130 @@ void main() {
       expect(filters.page, 3);
     });
   });
+
+  group('SearchFilterSheet', () {
+    /// Abre la hoja con [initial] como punto de partida, ejecuta [beforeApply]
+    /// si lo hay, pulsa "Apply filters" y devuelve lo que la hoja devolvió.
+    Future<SearchFilters?> openApply(
+      WidgetTester tester,
+      SearchFilters initial, {
+      Future<void> Function(WidgetTester tester)? beforeApply,
+    }) async {
+      SearchFilters? applied;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            extensions: <ThemeExtension<dynamic>>[AppPalette.light],
+          ),
+          home: _SheetHost(initial: initial, onResult: (value) => applied = value),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      if (beforeApply != null) await beforeApply(tester);
+
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+      return applied;
+    }
+
+    testWidgets('keeps the fields the sheet does not edit', (tester) async {
+      final applied = await openApply(
+        tester,
+        const SearchFilters(
+          anyField: 'space opera',
+          fandoms: 'Star Wars',
+          tags: 'fluff',
+          minHits: 10,
+          maxKudos: 5000,
+          rating: 2,
+        ),
+      );
+
+      expect(applied, isNotNull);
+      expect(applied!.anyField, 'space opera');
+      expect(applied.fandoms, 'Star Wars');
+      expect(applied.tags, 'fluff');
+      expect(applied.minHits, 10);
+      expect(applied.maxKudos, 5000);
+      // Los campos editados conservan lo que traía la hoja.
+      expect(applied.rating, 2);
+    });
+
+    testWidgets('choosing Any clears a rating that came already set',
+        (tester) async {
+      final applied = await openApply(
+        tester,
+        const SearchFilters(fandoms: 'Star Wars', rating: 2),
+        beforeApply: (tester) async {
+          // El primer "Any" es el del bloque de clasificación por edad.
+          await tester.tap(find.text('Any').first);
+          await tester.pumpAndSettle();
+        },
+      );
+
+      expect(applied!.rating, isNull);
+      // Limpiar no puede costar el resto de filtros.
+      expect(applied.fandoms, 'Star Wars');
+    });
+
+    testWidgets('counts the sort as an active filter and resets it',
+        (tester) async {
+      final applied = await openApply(
+        tester,
+        const SearchFilters(
+          fandoms: 'Star Wars',
+          sortColumn: 'hits',
+          sortDirection: 'desc',
+        ),
+        beforeApply: (tester) async {
+          expect(find.text('1 filter applied'), findsOneWidget);
+
+          await tester.tap(find.text('Reset'));
+          await tester.pumpAndSettle();
+          expect(find.text('No filters applied'), findsOneWidget);
+        },
+      );
+
+      expect(applied!.sortColumn, 'kudos_count');
+      expect(applied.sortDirection, 'desc');
+      // Reset sólo toca lo que la hoja edita.
+      expect(applied.fandoms, 'Star Wars');
+    });
+  });
+}
+
+/// Página anfitriona que empuja la hoja para que su `Navigator.pop` devuelva
+/// el resultado a quien testea.
+class _SheetHost extends StatefulWidget {
+  const _SheetHost({required this.initial, required this.onResult});
+
+  final SearchFilters initial;
+  final ValueChanged<SearchFilters?> onResult;
+
+  @override
+  State<_SheetHost> createState() => _SheetHostState();
+}
+
+class _SheetHostState extends State<_SheetHost> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Navigator.of(context)
+          .push<SearchFilters>(
+            MaterialPageRoute(
+              // Material como el que AppSheet pone alrededor de la hoja en la
+              // app: los ChoiceChip lo exigen como ancestro.
+              builder: (_) => Material(
+                child: SearchFilterSheet(initial: widget.initial),
+              ),
+            ),
+          )
+          .then(widget.onResult);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: SizedBox());
 }

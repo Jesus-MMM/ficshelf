@@ -5,7 +5,13 @@ import '../entities/library_item_entity.dart';
 
 abstract class LibraryRepository {
   Future<Result<List<WorkEntity>>> getFavorites();
-  Future<Result<void>> addFavorite(int workId);
+
+  /// Marca [work] como favorita.
+  ///
+  /// Recibe la entidad completa, no sólo el id: es lo que hay en pantalla en
+  /// el momento de marcar, y guardar título, autor y estado aquí es lo que
+  /// evita tarjetas "Untitled" y badges "In progress" eternos.
+  Future<Result<void>> addFavorite(WorkEntity work);
   Future<Result<void>> removeFavorite(int workId);
   Future<Result<bool>> isFavorite(int workId);
 

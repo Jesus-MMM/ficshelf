@@ -4,7 +4,6 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/colors.dart';
 import '../../../core/theme/typography.dart';
-import '../../providers/auth_provider.dart';
 
 /// Pantalla de arranque.
 ///
@@ -45,13 +44,11 @@ class _SplashPageState extends ConsumerState<SplashPage>
   }
 
   Future<void> _initialize() async {
-    // La base de datos y el datasource ya se crean en main(); aquí sólo se
-    // recupera la sesión guardada.
-    try {
-      await ref.read(authStateProvider.notifier).checkAuth();
-    } on Object {
-      // Sin sesión no hay nada más que hacer: la puerta se encarga del resto.
-    }
+    // La sesión guardada ya NO se revalida aquí: se hace en la puerta de
+    // Cloudflare (cloudflare_gate._continue), cuando las cookies del reto y el
+    // User-Agent ya están en la jarra de Dio. Desde el splash el re-login
+    // salía sin cf_clearance y podía recibir el reto aunque la sesión valiera.
+    await Future<void>.delayed(Duration.zero);
     if (mounted) context.go('/cloudflare-gate');
   }
 

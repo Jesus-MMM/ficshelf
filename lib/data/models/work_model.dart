@@ -89,6 +89,7 @@ class WorkModel {
         'isBookmarked': isBookmarked,
         'isSubscribed': isSubscribed,
         'metadataJson': metadataJson,
+        'cachedAt': cachedAt.toIso8601String(),
       };
 
   factory WorkModel.fromJson(Map<String, dynamic> json) => WorkModel(
@@ -119,6 +120,9 @@ class WorkModel {
         isBookmarked: json['isBookmarked'] as bool? ?? false,
         isSubscribed: json['isSubscribed'] as bool? ?? false,
         metadataJson: json['metadataJson'] as String?,
+        cachedAt: json['cachedAt'] != null
+            ? DateTime.parse(json['cachedAt'] as String)
+            : null,
       );
 
   static List<String> _parseStringList(dynamic value) {
