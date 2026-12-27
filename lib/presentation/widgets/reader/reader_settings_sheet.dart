@@ -101,18 +101,34 @@ class ReaderSettingsSheet extends ConsumerWidget {
             children: [
               _Label(text: 'Paper'),
               const SizedBox(height: UiConstants.spaceSm),
-              Wrap(
-                spacing: UiConstants.spaceSm,
-                runSpacing: UiConstants.spaceSm,
-                children: [
-                  for (final choice in ReaderPaperChoice.values)
-                    _PaperOption(
-                      paper: ReaderPaperChoice.paperFor(choice),
-                      selected: choice == selectedPaper,
-                      onTap: () =>
-                          notifier.updateSettings(choice.applyTo(settings)),
-                    ),
-                ],
+              LayoutBuilder(
+                builder: (context, box) {
+                  const gap = UiConstants.spaceSm;
+                  final columns =
+                      box.maxWidth >=
+                          4 * MediaQuery.textScalerOf(context).scale(54) +
+                              3 * gap +
+                              64
+                      ? 4
+                      : 2;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final choice in ReaderPaperChoice.values)
+                        SizedBox(
+                          width: (box.maxWidth - gap * (columns - 1)) / columns,
+                          child: _PaperOption(
+                            paper: ReaderPaperChoice.paperFor(choice),
+                            selected: choice == selectedPaper,
+                            onTap: () => notifier.updateSettings(
+                              choice.applyTo(settings),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: UiConstants.spaceXl),
               _Label(text: 'Text size'),
@@ -328,8 +344,7 @@ class _PaperOption extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(UiConstants.smallBorderRadius),
         child: Container(
-          width: 84,
-          height: 56,
+          height: 44 + MediaQuery.textScalerOf(context).scale(14),
           padding: const EdgeInsets.all(UiConstants.spaceSm),
           decoration: BoxDecoration(
             color: paper.background,
@@ -351,12 +366,15 @@ class _PaperOption extends StatelessWidget {
                 color: paper.text.withValues(alpha: 0.4),
               ),
               const Spacer(),
-              Text(
-                paper.label,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: paper.mutedText,
-                  fontWeight: FontWeight.w600,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  paper.label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: paper.mutedText,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],

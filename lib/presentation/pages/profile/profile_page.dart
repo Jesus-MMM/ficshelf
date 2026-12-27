@@ -35,17 +35,25 @@ class ProfilePage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Profile')),
       body: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           ResponsiveContent(child: _IdentityCard(user: user)),
           const SizedBox(height: UiConstants.sectionPadding),
           ResponsiveContent(child: const SectionHeader(title: 'Library')),
-          ResponsiveContent(child: _LibraryLinks()),
+          ResponsiveContent(child: Card(child: _LibraryLinks())),
           const SizedBox(height: UiConstants.sectionPadding),
           ResponsiveContent(child: const SectionHeader(title: 'Storage')),
-          ResponsiveContent(child: _StorageCard()),
+          ResponsiveContent(
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: _StorageCard(),
+              ),
+            ),
+          ),
           const SizedBox(height: UiConstants.sectionPadding),
           ResponsiveContent(child: const SectionHeader(title: 'About')),
-          const ResponsiveContent(child: _AboutCard()),
+          const ResponsiveContent(child: Card(child: _AboutCard())),
           const SizedBox(height: UiConstants.spaceXxl),
         ],
       ),
@@ -65,7 +73,7 @@ class _IdentityCard extends ConsumerWidget {
     final avatarUrl = user?.avatarUrl;
 
     return Padding(
-      padding: const EdgeInsets.all(UiConstants.pagePadding),
+      padding: const EdgeInsets.only(top: UiConstants.pagePadding),
       child: Card(
         elevation: 0,
         child: Padding(
@@ -73,7 +81,7 @@ class _IdentityCard extends ConsumerWidget {
           child: Column(
             children: [
               CircleAvatar(
-                radius: 36,
+                radius: 40,
                 backgroundColor: theme.colorScheme.primaryContainer,
                 foregroundImage: avatarUrl == null
                     ? null
@@ -88,7 +96,7 @@ class _IdentityCard extends ConsumerWidget {
               ),
               const SizedBox(height: UiConstants.spaceMd),
               Text(
-                user?.username ?? 'Not signed in',
+                user?.username ?? 'Guest reader',
                 style: AppTypography.display(
                   fontSize: 22,
                   color: theme.colorScheme.onSurface,
@@ -98,7 +106,7 @@ class _IdentityCard extends ConsumerWidget {
               Text(
                 isSignedIn
                     ? 'Your AO3 session is active on this device'
-                    : 'Sign in to sync bookmarks and subscriptions',
+                    : 'Sign in to access works for registered readers.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -189,7 +197,7 @@ class _LibraryLinks extends StatelessWidget {
           leading: const Icon(Icons.favorite_border_rounded),
           title: const Text('Favorites'),
           trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => context.go('/library'),
+          onTap: () => context.push('/shelf/favorites'),
         ),
         ListTile(
           leading: const Icon(Icons.history_rounded),
@@ -222,7 +230,7 @@ class _StorageCard extends ConsumerWidget {
           child: Row(
             children: [
               Expanded(
-                child: StatPill(
+                child: StatBlock(
                   icon: Icons.menu_book_outlined,
                   value: '${stats['chapters'] ?? 0}',
                   label: 'Cached chapters',
@@ -230,7 +238,7 @@ class _StorageCard extends ConsumerWidget {
               ),
               const SizedBox(width: UiConstants.spaceSm),
               Expanded(
-                child: StatPill(
+                child: StatBlock(
                   icon: Icons.timelapse_rounded,
                   value: '${stats['readingHistory'] ?? 0}',
                   label: 'History entries',

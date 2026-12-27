@@ -50,7 +50,7 @@ class AppErrorView extends StatelessWidget {
                 height: compact ? 48 : 64,
                 decoration: BoxDecoration(
                   color: scheme.errorContainer.withValues(alpha: 0.6),
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(22),
                 ),
                 child: Icon(
                   message.icon,
@@ -64,7 +64,7 @@ class AppErrorView extends StatelessWidget {
               Text(
                 title ?? message.title,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.titleMedium,
+                style: theme.textTheme.headlineMedium,
               ),
               const SizedBox(height: UiConstants.spaceXs),
               Text(
@@ -126,7 +126,7 @@ class AppEmptyView extends StatelessWidget {
                 height: 64,
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainerHigh,
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(22),
                 ),
                 child: Icon(icon, size: 30, color: scheme.onSurfaceVariant),
               ),
@@ -134,7 +134,7 @@ class AppEmptyView extends StatelessWidget {
               Text(
                 title,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.titleMedium,
+                style: theme.textTheme.headlineMedium,
               ),
               if (message != null) ...[
                 const SizedBox(height: UiConstants.spaceXs),

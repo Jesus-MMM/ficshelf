@@ -1,4 +1,5 @@
 import 'package:open_file/open_file.dart';
+import '../../widgets/work/work_cover.dart';
 import '../../../core/constants/translation_constants.dart';
 import '../../providers/history_provider.dart';
 import 'package:flutter/material.dart';
@@ -82,7 +83,7 @@ class DownloadsPage extends ConsumerWidget {
                 if (pending.isNotEmpty) ...[
                   Text(
                     'In progress',
-                    style: context.theme.textTheme.titleSmall,
+                    style: context.theme.textTheme.headlineMedium,
                   ),
                   const SizedBox(height: UiConstants.spaceSm),
                   for (final download in pending) ...[
@@ -94,7 +95,7 @@ class DownloadsPage extends ConsumerWidget {
                 if (completed.isNotEmpty) ...[
                   Text(
                     'Available offline',
-                    style: context.theme.textTheme.titleSmall,
+                    style: context.theme.textTheme.headlineMedium,
                   ),
                   const SizedBox(height: UiConstants.spaceSm),
                   for (final download in completed) ...[
@@ -176,24 +177,31 @@ class _DownloadTile extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: _statusColor(
-                        context,
-                        status,
-                      ).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(
-                        UiConstants.smallBorderRadius,
+                  if (status == DownloadStatusEntity.completed)
+                    BookArt(
+                      id: download.workId,
+                      title: download.workTitle,
+                      size: const Size(54, 76),
+                    )
+                  else
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: _statusColor(
+                          context,
+                          status,
+                        ).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(
+                          UiConstants.smallBorderRadius,
+                        ),
+                      ),
+                      child: Icon(
+                        _statusIcon(status),
+                        size: 20,
+                        color: _statusColor(context, status),
                       ),
                     ),
-                    child: Icon(
-                      _statusIcon(status),
-                      size: 20,
-                      color: _statusColor(context, status),
-                    ),
-                  ),
                   const SizedBox(width: UiConstants.spaceMd),
                   Expanded(
                     child: Column(
@@ -201,11 +209,11 @@ class _DownloadTile extends ConsumerWidget {
                       children: [
                         Text(
                           download.workTitle ?? 'Work ${download.workId}',
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleSmall,
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 5),
                         Text(
                           download.targetLanguage == null
                               ? 'Original'
@@ -231,12 +239,19 @@ class _DownloadTile extends ConsumerWidget {
                 const SizedBox(height: UiConstants.spaceMd),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: download.progress > 0
-                        ? download.progress.clamp(0.0, 1.0)
-                        : null,
-                    minHeight: 4,
-                  ),
+                  child: download.progress <= 0
+                      ? const LinearProgressIndicator(minHeight: 5)
+                      : TweenAnimationBuilder<double>(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 260),
+                          curve: Curves.easeOut,
+                          tween: Tween(end: download.progress.clamp(0.0, 1.0)),
+                          builder: (_, value, _) => LinearProgressIndicator(
+                            value: value,
+                            minHeight: 5,
+                          ),
+                        ),
                 ),
               ],
             ],

@@ -65,7 +65,7 @@ class _SettingsBody extends ConsumerWidget {
       children: [
         const SectionHeader(
           title: 'Appearance',
-          subtitle: 'How the app looks outside the reader',
+          subtitle: 'Choose a theme for the app',
         ),
         _SettingsGroup(
           children: [
@@ -82,6 +82,7 @@ class _SettingsBody extends ConsumerWidget {
                   Text('Theme', style: context.theme.textTheme.titleSmall),
                   const SizedBox(height: UiConstants.spaceSm),
                   SegmentedButton<ThemeMode>(
+                    expandedInsets: EdgeInsets.zero,
                     segments: const [
                       ButtonSegment(
                         value: ThemeMode.system,
@@ -111,7 +112,7 @@ class _SettingsBody extends ConsumerWidget {
             _TileDivider(),
             SwitchListTile(
               title: const Text('AMOLED dark'),
-              subtitle: const Text('Pure black surfaces to save battery'),
+              subtitle: const Text('Use black paper in the reader'),
               value: settings.useAmoledDark,
               onChanged: (v) => update((s) => s.copyWith(useAmoledDark: v)),
             ),

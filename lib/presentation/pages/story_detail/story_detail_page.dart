@@ -81,10 +81,14 @@ class _DetailBody extends ConsumerWidget {
                   _WorkHeader(work: work),
                   const SizedBox(height: UiConstants.spaceLg),
                   _Actions(work: work, progress: progress),
-                  if (progress != null && !progress.completed) ...[
-                    const SizedBox(height: UiConstants.spaceLg),
-                    _ContinueCard(progress: progress),
-                  ],
+                  if (progress != null && !progress.completed)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Last read ${TextUtils.timeAgo(progress.lastReadAt)}',
+                        style: context.theme.textTheme.bodySmall,
+                      ),
+                    ),
                   const SizedBox(height: UiConstants.spaceXl),
                   _StatsGrid(work: work),
                   if (_summaryOf(work) case final summary?) ...[
@@ -140,7 +144,7 @@ class _DetailBody extends ConsumerWidget {
   String? _summaryOf(WorkEntity work) {
     final summary = work.summary;
     if (summary == null || summary.trim().isEmpty) return null;
-    return TextUtils.stripHtml(summary);
+    return TextUtils.stripHtml(summary).trim();
   }
 }
 
@@ -157,11 +161,7 @@ class _WorkAppBar extends ConsumerWidget {
     return SliverAppBar(
       pinned: true,
       expandedHeight: 0,
-      title: Text(
-        work.title ?? 'Untitled',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text('Work info', style: context.theme.textTheme.titleMedium),
       actions: [
         IconButton(
           tooltip: 'Save to shelf',
@@ -310,7 +310,7 @@ class _WorkHeader extends StatelessWidget {
           children: [
             WorkCover(
               work: work,
-              size: const Size(84, 112),
+              size: const Size(90, 128),
               radius: UiConstants.cardBorderRadius,
             ),
             const SizedBox(width: UiConstants.spaceLg),
@@ -470,37 +470,6 @@ Future<void> toggleFavorite(
   }, isError: nowFavorite == null);
 }
 
-class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({required this.progress});
-
-  final ReadingHistoryEntity progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    return Card(
-      elevation: 0,
-      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.4),
-      clipBehavior: Clip.antiAlias,
-      child: ListTile(
-        leading: Icon(
-          Icons.play_circle_fill_rounded,
-          color: theme.colorScheme.primary,
-          size: 32,
-        ),
-        title: const Text('Continue reading'),
-        subtitle: Text(
-          'Chapter ${progress.chapterNumber} · ${TextUtils.timeAgo(progress.lastReadAt)}',
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () => context.push(
-          '/reader/${progress.workId}/${progress.chapterNumber}',
-        ),
-      ),
-    );
-  }
-}
-
 class _StatsGrid extends StatelessWidget {
   const _StatsGrid({required this.work});
 
@@ -508,41 +477,46 @@ class _StatsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ResponsiveColumns(
-      columns: 2,
-      spacing: UiConstants.spaceSm,
-      children: [
-        StatPill(
-          icon: Icons.text_fields_rounded,
-          value: TextUtils.formatWordCount(work.words),
-          label: 'Words',
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+        child: ResponsiveColumns(
+          columns: MediaQuery.textScalerOf(context).scale(14) > 18 ? 2 : 3,
+          spacing: UiConstants.spaceSm,
+          children: [
+            StatBlock(
+              icon: Icons.text_fields_rounded,
+              value: TextUtils.formatWordCount(work.words),
+              label: 'Words',
+            ),
+            StatBlock(
+              icon: Icons.bookmark_border_rounded,
+              value: TextUtils.formatNumber(work.bookmarks),
+              label: 'Bookmarks',
+            ),
+            StatBlock(
+              icon: Icons.favorite_outline_rounded,
+              value: TextUtils.formatNumber(work.kudos),
+              label: 'Kudos',
+            ),
+            StatBlock(
+              icon: Icons.visibility_outlined,
+              value: TextUtils.formatNumber(work.hits),
+              label: 'Hits',
+            ),
+            StatBlock(
+              icon: Icons.chat_bubble_outline_rounded,
+              value: TextUtils.formatNumber(work.comments),
+              label: 'Comments',
+            ),
+            StatBlock(
+              icon: Icons.schedule_rounded,
+              value: TextUtils.readingTime(work.words),
+              label: 'Reading time',
+            ),
+          ],
         ),
-        StatPill(
-          icon: Icons.download_outlined,
-          value: TextUtils.formatNumber(work.bookmarks),
-          label: 'Bookmarks',
-        ),
-        StatPill(
-          icon: Icons.favorite_outline_rounded,
-          value: TextUtils.formatNumber(work.kudos),
-          label: 'Kudos',
-        ),
-        StatPill(
-          icon: Icons.visibility_outlined,
-          value: TextUtils.formatNumber(work.hits),
-          label: 'Hits',
-        ),
-        StatPill(
-          icon: Icons.chat_bubble_outline_rounded,
-          value: TextUtils.formatNumber(work.comments),
-          label: 'Comments',
-        ),
-        StatPill(
-          icon: Icons.schedule_rounded,
-          value: TextUtils.readingTime(work.words),
-          label: 'Reading time',
-        ),
-      ],
+      ),
     );
   }
 }
@@ -655,6 +629,7 @@ class _ChapterRow extends StatelessWidget {
     return Column(
       children: [
         ListTile(
+          selected: isCurrent,
           leading: CircleAvatar(
             radius: 16,
             backgroundColor: isCurrent

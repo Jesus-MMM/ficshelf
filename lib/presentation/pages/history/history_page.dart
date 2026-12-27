@@ -4,11 +4,12 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/ui_constants.dart';
 import '../../../core/errors/result.dart';
 import '../../../core/extensions/context_extensions.dart';
-import '../../../core/utils/text_utils.dart';
+
 import '../../../domain/entities/reading_history_entity.dart';
 import '../../providers/history_provider.dart';
 import '../../providers/home_provider.dart';
 import '../../widgets/common/app_sheet.dart';
+import '../../widgets/work/work_cover.dart';
 import '../../widgets/common/app_states.dart';
 import '../../widgets/common/skeletons.dart';
 
@@ -122,52 +123,69 @@ class _HistoryList extends ConsumerWidget {
           }
 
           final entry = history[index];
-          return Card(
-            elevation: 0,
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              leading: Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: entry.completed
-                      ? context.palette.success.withValues(alpha: 0.12)
-                      : theme.colorScheme.primaryContainer.withValues(
-                          alpha: 0.5,
-                        ),
-                  borderRadius: BorderRadius.circular(
-                    UiConstants.smallBorderRadius,
+          final date = entry.lastReadAt.toLocal();
+          final start =
+              index == 0 ||
+              !DateUtils.isSameDay(
+                date,
+                history[index - 1].lastReadAt.toLocal(),
+              );
+          final now = DateTime.now();
+          final label = DateUtils.isSameDay(date, now)
+              ? 'Today'
+              : DateUtils.isSameDay(
+                  date,
+                  DateTime(now.year, now.month, now.day - 1),
+                )
+              ? 'Yesterday'
+              : MaterialLocalizations.of(context).formatMediumDate(date);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (start)
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: index == 0 ? 0 : 14,
+                    bottom: 12,
+                  ),
+                  child: Text(
+                    label,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
                   ),
                 ),
-                child: Icon(
-                  entry.completed
-                      ? Icons.check_circle_outline_rounded
-                      : Icons.menu_book_outlined,
-                  color: entry.completed
-                      ? context.palette.success
-                      : theme.colorScheme.primary,
-                  size: 20,
+              Card(
+                elevation: 0,
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: BookArt(
+                    id: entry.workId,
+                    title: entry.workTitle,
+                    size: const Size(42, 54),
+                    radius: 9,
+                  ),
+                  title: Text(
+                    entry.workTitle ?? 'Work ${entry.workId}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  subtitle: Text(
+                    '${entry.completed ? '✓ ' : ''}Chapter ${entry.chapterNumber} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Remove from history',
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    onPressed: () => _remove(context, ref, entry),
+                  ),
+                  onTap: () => context.push(
+                    '/reader/${entry.workId}/${entry.chapterNumber}',
+                  ),
                 ),
               ),
-              title: Text(
-                entry.workTitle ?? 'Work ${entry.workId}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall,
-              ),
-              subtitle: Text(
-                'Chapter ${entry.chapterNumber} · ${TextUtils.timeAgo(entry.lastReadAt)}',
-                style: theme.textTheme.bodySmall,
-              ),
-              trailing: IconButton(
-                tooltip: 'Remove from history',
-                icon: const Icon(Icons.close_rounded, size: 18),
-                onPressed: () => _remove(context, ref, entry),
-              ),
-              onTap: () => context.push(
-                '/reader/${entry.workId}/${entry.chapterNumber}',
-              ),
-            ),
+            ],
           );
         },
       ),

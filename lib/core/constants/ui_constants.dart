@@ -8,11 +8,11 @@ class UiConstants {
 
   // Formas -------------------------------------------------------------------
   static const double smallBorderRadius = 12;
-  static const double buttonBorderRadius = 14;
-  static const double inputBorderRadius = 12;
-  static const double cardBorderRadius = 18;
+  static const double buttonBorderRadius = 18;
+  static const double inputBorderRadius = 18;
+  static const double cardBorderRadius = 20;
   static const double dialogBorderRadius = 22;
-  static const double sheetBorderRadius = 26;
+  static const double sheetBorderRadius = 30;
   static const double chipBorderRadius = 20;
 
   // Espaciado ----------------------------------------------------------------

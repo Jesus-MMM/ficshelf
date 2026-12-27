@@ -31,8 +31,8 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   bool _ready = false;
   bool _timeout = false;
   bool _manualDone = false;
-  String _statusText = 'Loading AO3...';
-  int _cookiesFound = 0;
+  String _statusText = 'Connecting to Archive of Our Own…';
+
   Timer? _pollTimer;
   Timer? _timeoutTimer;
 
@@ -82,10 +82,7 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     final ds = ref.read(ao3RemoteDataSourceProvider);
     final jar = ds.session?.cookieJar;
     if (jar != null) {
-      final n = await WebViewCookieSync.injectIntoDio(jar);
-      if (mounted && _cookiesFound != n) {
-        setState(() => _cookiesFound = n);
-      }
+      await WebViewCookieSync.injectIntoDio(jar);
     }
     if (ds.userAgentNeedsSync) {
       final ua = await WebViewCookieSync.getWebViewUserAgent();
@@ -104,12 +101,8 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
       if (mounted) {
         setState(() => _ready = true);
         _pollTimer?.cancel();
-        await Future.delayed(const Duration(milliseconds: 800));
+        await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) _continue();
-      }
-    } else {
-      if (mounted && _cookiesFound != cookies.length) {
-        setState(() => _cookiesFound = cookies.length);
       }
     }
   }
@@ -140,7 +133,7 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     if (WebViewCookieSync.hasCfClearance(cookies)) {
       if (mounted) {
         setState(() => _ready = true);
-        await Future.delayed(const Duration(milliseconds: 800));
+        await Future.delayed(const Duration(milliseconds: 280));
         if (mounted) _continue();
       }
       return;
@@ -148,8 +141,7 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     if (mounted) {
       setState(() {
         _manualDone = false;
-        _statusText =
-            'Still no cf_clearance cookie. Make sure the challenge is solved.';
+        _statusText = 'Finish the verification above, then check again.';
       });
     }
   }
@@ -208,13 +200,9 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: colorScheme.surface,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black26,
-                    blurRadius: 8,
-                    offset: const Offset(0, -2),
-                  ),
-                ],
+                border: Border(
+                  top: BorderSide(color: colorScheme.outlineVariant),
+                ),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -226,7 +214,7 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                         Icon(Icons.check_circle, color: Colors.green, size: 20),
                         SizedBox(width: 8),
                         Text(
-                          'Connected! Entering app...',
+                          'Connected to AO3',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ],
@@ -255,17 +243,6 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                         ),
                       ],
                     ),
-                    if (_cookiesFound > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          'Cookies: $_cookiesFound found (polling for cf_clearance...)',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                      ),
                     const SizedBox(height: 10),
                     if (ref.read(databaseProvider).chaptersBox.isNotEmpty)
                       TextButton.icon(
@@ -273,8 +250,8 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                         label: const Text('Read offline'),
                         onPressed: _offline,
                       ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                    Wrap(
+                      alignment: WrapAlignment.center,
                       children: [
                         TextButton.icon(
                           onPressed: _manualDone ? null : _manualCheck,
@@ -282,7 +259,7 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                           label: const Text('Check Now'),
                         ),
                         const SizedBox(width: 16),
-                        TextButton.icon(
+                        FilledButton.icon(
                           onPressed: _continue,
                           icon: const Icon(Icons.arrow_forward, size: 18),
                           label: const Text('Continue'),

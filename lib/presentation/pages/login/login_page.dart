@@ -54,9 +54,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     // manda al usuario a un bucle sin salida.
     final error = state.error;
     final message = switch (error) {
-      AppFailure(:final message) when message.toLowerCase().contains('cloudflare') =>
+      AppFailure(:final message)
+          when message.toLowerCase().contains('cloudflare') =>
         'Blocked by Cloudflare. Complete the challenge and try again.',
-      AppFailure(:final message) when message.contains('rejected the credentials') =>
+      AppFailure(:final message)
+          when message.contains('rejected the credentials') =>
         'Sign in failed. Check your username and password.',
       _ => 'Sign in failed. Check your connection and try again.',
     };
@@ -191,16 +193,16 @@ class _BrandMark extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Container(
-        width: 72,
-        height: 72,
+        width: 80,
+        height: 80,
         decoration: BoxDecoration(
-          color: context.colorScheme.primaryContainer,
+          color: context.colorScheme.primary,
           borderRadius: BorderRadius.circular(UiConstants.dialogBorderRadius),
         ),
         child: Icon(
           Icons.auto_stories_rounded,
           size: 34,
-          color: context.colorScheme.onPrimaryContainer,
+          color: context.colorScheme.onPrimary,
         ),
       ),
     );

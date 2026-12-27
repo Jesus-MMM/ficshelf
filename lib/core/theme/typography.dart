@@ -110,12 +110,14 @@ class AppTypography {
         height: 1.3,
       ),
       titleMedium: sans.titleMedium?.copyWith(
-        fontSize: 16,
+        fontSize: 17,
+        letterSpacing: -.3,
         fontWeight: FontWeight.w600,
         height: 1.35,
       ),
       titleSmall: sans.titleSmall?.copyWith(
-        fontSize: 14,
+        fontSize: 15,
+        letterSpacing: -.18,
         fontWeight: FontWeight.w600,
         height: 1.35,
       ),
@@ -148,7 +150,7 @@ class AppTypography {
         fontSize: 11.5,
         fontWeight: FontWeight.w600,
         height: 1.2,
-        letterSpacing: 0.4,
+        letterSpacing: 0.05,
       ),
     );
 

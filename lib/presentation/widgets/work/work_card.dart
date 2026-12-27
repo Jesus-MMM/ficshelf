@@ -1,16 +1,14 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/ui_constants.dart';
-import '../../../core/theme/typography.dart';
+import 'work_cover.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/work_entity.dart';
 import '../common/skeletons.dart';
-import 'work_badges.dart';
 
 /// Tarjeta de los carruseles horizontales de Inicio.
 ///
 /// Anchura fija, portada con la inicial, título de dos líneas y una línea de
-/// progreso cuando la obra se está leyendo. Sin degradados ni colores
-/// inventados: el color viene del estado de la obra.
+/// progreso cuando la obra se está leyendo.
 class WorkRailCard extends StatelessWidget {
   const WorkRailCard({
     super.key,
@@ -33,10 +31,6 @@ class WorkRailCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final initial = (work.title?.trim().isNotEmpty ?? false)
-        ? work.title!.trim().characters.first.toUpperCase()
-        : '?';
-
     return SizedBox(
       width: UiConstants.railCardWidth,
       child: Card(
@@ -48,33 +42,15 @@ class WorkRailCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
+                SizedBox(
                   height: RailMetrics.coverHeight,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(
-                      UiConstants.smallBorderRadius,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Align(
-                        alignment: Alignment.topCenter,
-                        child: Container(
-                          height: 3,
-                          color: scheme.primary.withValues(alpha: 0.55),
-                        ),
-                      ),
-                      Center(
-                        child: Text(
-                          initial,
-                          style: AppTypography.display(
-                            fontSize: 38,
-                            color: scheme.primary.withValues(alpha: 0.7),
-                          ),
-                        ),
+                      BookArt(
+                        id: work.id,
+                        title: work.title,
+                        size: const Size(132, RailMetrics.coverHeight),
                       ),
                       if (trailingLabel != null)
                         Positioned(
@@ -150,7 +126,14 @@ class WorkRailCard extends StatelessWidget {
                   ),
                 ] else ...[
                   const SizedBox(height: UiConstants.spaceXs),
-                  WorkMetaLine(work: work),
+                  Text(
+                    '${work.nchapters} ${work.nchapters == 1 ? 'chapter' : 'chapters'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.primary,
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -175,8 +158,10 @@ class ContinueReadingCard extends StatelessWidget {
     this.progress,
     this.onTap,
     this.onRemove,
+    this.featured = false,
   });
 
+  final bool featured;
   final int workId;
   final String? workTitle;
   final int chapterNumber;
@@ -191,26 +176,23 @@ class ContinueReadingCard extends StatelessWidget {
     final scheme = theme.colorScheme;
 
     return Card(
+      color: featured ? scheme.primaryContainer : null,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(UiConstants.cardPadding),
+          padding: EdgeInsets.fromLTRB(
+            14,
+            featured ? 16 : 10,
+            4,
+            featured ? 16 : 10,
+          ),
           child: Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: scheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(
-                    UiConstants.smallBorderRadius,
-                  ),
-                ),
-                child: Icon(
-                  Icons.play_arrow_rounded,
-                  color: scheme.onPrimaryContainer,
-                ),
+              BookArt(
+                id: workId,
+                title: workTitle,
+                size: featured ? const Size(82, 112) : const Size(44, 56),
               ),
               const SizedBox(width: UiConstants.spaceMd),
               Expanded(
@@ -220,17 +202,31 @@ class ContinueReadingCard extends StatelessWidget {
                   children: [
                     Text(
                       workTitle ?? 'Work $workId',
-                      style: theme.textTheme.titleSmall,
-                      maxLines: 1,
+                      style: featured
+                          ? theme.textTheme.headlineMedium?.copyWith(
+                              color: scheme.onPrimaryContainer,
+                            )
+                          : theme.textTheme.titleSmall,
+                      maxLines: featured ? 3 : 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 6),
                     Text(
                       'Chapter $chapterNumber · ${TextUtils.timeAgo(lastReadAt)}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
+                        color: featured
+                            ? scheme.onPrimaryContainer
+                            : scheme.onSurfaceVariant,
                       ),
                     ),
+                    if (featured) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: onTap,
+                        icon: const Icon(Icons.menu_book_rounded, size: 18),
+                        label: const Text('Resume'),
+                      ),
+                    ],
                     if (progress != null && progress! > 0) ...[
                       const SizedBox(height: UiConstants.spaceSm),
                       ClipRRect(
@@ -248,7 +244,7 @@ class ContinueReadingCard extends StatelessWidget {
               ),
               if (onRemove != null)
                 IconButton(
-                  icon: const Icon(Icons.close_rounded),
+                  icon: const Icon(Icons.close_rounded, size: 18),
                   tooltip: 'Remove from history',
                   onPressed: onRemove,
                 ),

@@ -3,12 +3,7 @@ import '../../../core/constants/ui_constants.dart';
 import '../../../core/theme/typography.dart';
 import '../../../domain/entities/work_entity.dart';
 
-/// Portada mínima y determinista de una obra.
-///
-/// AO3 no tiene portadas reales, así que en lugar de inventar imágenes o
-/// degradados de colores se usa la inicial del título sobre la superficie del
-/// tema: da un ancla visual reconocible en las listas, sin datos ficticios ni
-/// imágenes rotas que cargar.
+/// Una misma obra conserva su ilustración en toda la app.
 class WorkCover extends StatelessWidget {
   const WorkCover({
     super.key,
@@ -23,56 +18,127 @@ class WorkCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final initial = _initialOf(work.title);
-    final fandom = work.fandoms.isNotEmpty ? work.fandoms.first : null;
-
     return Semantics(
-      label: fandom == null ? 'Cover' : '$fandom cover',
+      label: 'Cover',
       image: true,
       excludeSemantics: true,
-      child: Container(
-        width: size.width,
-        height: size.height,
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: theme.colorScheme.outlineVariant),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Franja de acento: diferencia obras sin añadir color.
-            Align(
-              alignment: Alignment.topCenter,
-              child: Container(
-                height: 3,
-                color: theme.colorScheme.primary.withValues(alpha: 0.55),
-              ),
-            ),
-            Center(
+      child: BookArt(
+        id: work.id,
+        title: work.title,
+        size: size,
+        radius: radius,
+      ),
+    );
+  }
+}
+
+class BookArt extends StatelessWidget {
+  const BookArt({
+    super.key,
+    required this.id,
+    required this.title,
+    required this.size,
+    this.radius = 12,
+  });
+  final int id;
+  final String? title;
+  final Size size;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = title?.trim() ?? '';
+    return ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox.fromSize(
+          size: size,
+          child: CustomPaint(
+            painter: _Landscape(id),
+            child: Center(
               child: Text(
-                initial,
+                name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+                textScaler: TextScaler.noScaling,
                 style: AppTypography.display(
-                  fontSize: size.height * 0.42,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.primary.withValues(alpha: 0.75),
+                  fontSize: size.shortestSide * .48,
+                  color: const Color(0xfffff5df),
                   height: 1,
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
 
-  static String _initialOf(String? title) {
-    final trimmed = title?.trim();
-    if (trimmed == null || trimmed.isEmpty) return '?';
-    return trimmed.characters.first.toUpperCase();
+/// Paisaje vectorial dibujado localmente, sin imágenes de red ni animación.
+class _Landscape extends CustomPainter {
+  const _Landscape(this.id);
+  final int id;
+  static const colors = [
+    [0xff472842, 0xffd5766b, 0xffffd4a8],
+    [0xff17334b, 0xff499d97, 0xfff9dea7],
+    [0xff352452, 0xffa57db8, 0xffffd2ab],
+    [0xff542532, 0xffc85064, 0xffffdda1],
+    [0xff182747, 0xff638ac4, 0xfff6e3c0],
+    [0xff49302f, 0xffd58a54, 0xffffebc1],
+  ];
+  @override
+  void paint(Canvas canvas, Size size) {
+    final palette = colors[(id ^ (id >> 5)) % colors.length];
+    final night = Color(palette[0]),
+        sky = Color(palette[1]),
+        gold = Color(palette[2]);
+    final rect = Offset.zero & size;
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [night, sky],
+      ).createShader(rect);
+    canvas.drawRect(rect, paint);
+    paint
+      ..shader = null
+      ..color = gold;
+    final w = size.width, h = size.height;
+    canvas.drawCircle(
+      Offset(w * (id.isEven ? 0.79 : .21), h * .22),
+      size.shortestSide * .088,
+      paint,
+    );
+    for (var i = 0; i < 15; i++) {
+      final x = ((id + i * 37) % 101) / 101,
+          y = ((id ~/ 7 + i * 23) % 61) / 100;
+      if (x > .27 && x < .73 && y > .2) continue;
+      canvas.drawCircle(
+        Offset(w * x, h * y),
+        size.shortestSide * (i % 3 == 0 ? 0.011 : .006),
+        paint,
+      );
+    }
+    for (var i = 0; i < 3; i++) {
+      final y = h * (.62 + i * .09), bend = h * ((id + i).isEven ? 0.28 : -.15);
+      final ridge = Path()
+        ..moveTo(0, y)
+        ..cubicTo(w * .32, y + bend, w * .66, y - bend * .55, w, y + .05 * h)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(
+        ridge,
+        paint..color = Color.lerp(sky, night, .38 + i * .3)!,
+      );
+    }
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, w * .06, h),
+      paint..color = const Color(0x22000000),
+    );
   }
+
+  @override
+  bool shouldRepaint(_Landscape oldDelegate) => oldDelegate.id != id;
 }
 
 /// Icono de "no hay portada" para sitios donde sólo hace falta un marcador.

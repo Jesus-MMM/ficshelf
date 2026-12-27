@@ -465,7 +465,8 @@ class _Choice extends StatelessWidget {
       labelStyle: context.theme.textTheme.labelLarge?.copyWith(
         color: selected ? accent : context.colorScheme.onSurface,
       ),
-      showCheckmark: false,
+      showCheckmark: true,
+      checkmarkColor: accent,
     );
   }
 }

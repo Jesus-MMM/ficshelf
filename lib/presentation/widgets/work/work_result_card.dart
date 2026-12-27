@@ -63,8 +63,10 @@ class WorkResultCard extends StatelessWidget {
                       children: [
                         Text(
                           work.title ?? 'Untitled',
-                          style: theme.textTheme.titleMedium,
-                          maxLines: 2,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontSize: 19,
+                          ),
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
                         if (work.authors.isNotEmpty) ...[
@@ -200,7 +202,7 @@ class WorkSummaryTile extends StatelessWidget {
                     Text(
                       title ?? 'Unknown work',
                       style: theme.textTheme.titleSmall,
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (subtitle != null && subtitle!.isNotEmpty) ...[

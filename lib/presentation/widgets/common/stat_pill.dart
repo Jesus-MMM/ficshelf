@@ -81,11 +81,7 @@ class StatBlock extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 18,
-            color: iconColor ?? theme.colorScheme.onSurfaceVariant,
-          ),
+          Icon(icon, size: 18, color: iconColor ?? theme.colorScheme.primary),
           const SizedBox(height: UiConstants.spaceXs),
           Text(
             value,

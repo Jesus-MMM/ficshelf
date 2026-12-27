@@ -17,6 +17,17 @@ class DownloadOptions extends StatefulWidget {
 class _DownloadOptionsState extends State<DownloadOptions> {
   bool translated = false;
   late String language = widget.settings.translationTargetLanguage;
+
+  Widget _resize(Widget child) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return AnimatedSize(
+      alignment: Alignment.topCenter,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -31,7 +42,7 @@ class _DownloadOptionsState extends State<DownloadOptions> {
           children: [
             Text(
               'Download for offline reading',
-              style: theme.textTheme.titleLarge,
+              style: theme.textTheme.headlineMedium,
             ),
             const SizedBox(height: 16),
             SegmentedButton<bool>(
@@ -52,37 +63,50 @@ class _DownloadOptionsState extends State<DownloadOptions> {
               onSelectionChanged: (v) => setState(() => translated = v.single),
             ),
             const SizedBox(height: 16),
-            if (translated) ...[
-              DropdownButtonFormField<String>(
-                initialValue: language,
-                isExpanded: true,
-                menuMaxHeight: 360,
-                decoration: const InputDecoration(
-                  labelText: 'Translation language',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  if (!choices.any((l) => l.code == language))
-                    DropdownMenuItem(value: language, child: Text(language)),
-                  for (final l in choices)
-                    DropdownMenuItem(
-                      value: l.code,
-                      child: Text(l.label, overflow: TextOverflow.ellipsis),
+            _resize(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (translated) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: language,
+                      isExpanded: true,
+                      menuMaxHeight: 360,
+                      decoration: const InputDecoration(
+                        labelText: 'Translation language',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        if (!choices.any((l) => l.code == language))
+                          DropdownMenuItem(
+                            value: language,
+                            child: Text(language),
+                          ),
+                        for (final l in choices)
+                          DropdownMenuItem(
+                            value: l.code,
+                            child: Text(
+                              l.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => language = v);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Chapter text will be sent to ${provider.label}. Both the original and translation will be available offline. Provider limits may apply.',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ] else
+                    Text(
+                      'Save all chapters in the original language${widget.originalLanguage == null ? '' : ' (${widget.originalLanguage})'}.',
                     ),
                 ],
-                onChanged: (v) {
-                  if (v != null) setState(() => language = v);
-                },
               ),
-              const SizedBox(height: 12),
-              Text(
-                'Chapter text will be sent to ${provider.label}. Both the original and translation will be available offline. Provider limits may apply.',
-                style: theme.textTheme.bodyMedium,
-              ),
-            ] else
-              Text(
-                'Save all chapters in the original language${widget.originalLanguage == null ? '' : ' (${widget.originalLanguage})'}.',
-              ),
+            ),
             const SizedBox(height: 20),
             FilledButton.icon(
               icon: const Icon(Icons.download_outlined),

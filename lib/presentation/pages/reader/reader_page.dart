@@ -7,7 +7,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -491,48 +491,43 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 right: 0,
                 child: _ReaderChromeSlot(
                   visible: _chromeVisible,
-                  builder: (context) =>
-                      _ReaderTopBar(
-                            state: state,
-                            paper: paper,
-                            tools: PopupMenuButton<String>(
-                              tooltip: 'Reading tools',
-                              icon: Icon(Icons.more_vert, color: paper.text),
-                              onSelected: (value) {
-                                if (value == 'save') _bookmark(state);
-                                if (value == 'speak') {
-                                  _speak(
-                                    translation?.html ?? chapter?.text ?? '',
-                                    settings,
-                                  );
-                                }
-                              },
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                  value: 'save',
-                                  enabled: chapter != null,
-                                  child: const Text('Bookmark position'),
-                                ),
-                                if (settings.ttsEnabled)
-                                  PopupMenuItem(
-                                    value: 'speak',
-                                    enabled: chapter != null,
-                                    child: Text(
-                                      _speaking ? 'Stop reading' : 'Read aloud',
-                                    ),
-                                  ),
-                              ],
+                  builder: (context) => _ReaderTopBar(
+                    state: state,
+                    paper: paper,
+                    tools: PopupMenuButton<String>(
+                      tooltip: 'Reading tools',
+                      icon: Icon(Icons.more_vert, color: paper.text),
+                      onSelected: (value) {
+                        if (value == 'save') _bookmark(state);
+                        if (value == 'speak') {
+                          _speak(
+                            translation?.html ?? chapter?.text ?? '',
+                            settings,
+                          );
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'save',
+                          enabled: chapter != null,
+                          child: const Text('Bookmark position'),
+                        ),
+                        if (settings.ttsEnabled)
+                          PopupMenuItem(
+                            value: 'speak',
+                            enabled: chapter != null,
+                            child: Text(
+                              _speaking ? 'Stop reading' : 'Read aloud',
                             ),
-                            onClose: () => context.pop(),
-                            onSettings: () => ReaderSettingsSheet.show(context),
-                            onChapters: () => _showChapterList(state),
-                            onTranslate: () => _showTranslation(state),
-                            onWorkInfo: () =>
-                                context.push('/work/${widget.workId}'),
-                          )
-                          .animate()
-                          .fadeIn(duration: UiConstants.fastAnimationDuration)
-                          .slideY(begin: -0.6, curve: Curves.easeOut),
+                          ),
+                      ],
+                    ),
+                    onClose: () => context.pop(),
+                    onSettings: () => ReaderSettingsSheet.show(context),
+                    onChapters: () => _showChapterList(state),
+                    onTranslate: () => _showTranslation(state),
+                    onWorkInfo: () => context.push('/work/${widget.workId}'),
+                  ),
                 ),
               ),
               Positioned(
@@ -541,19 +536,15 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 right: 0,
                 child: _ReaderChromeSlot(
                   visible: _chromeVisible,
-                  builder: (context) =>
-                      ValueListenableBuilder<double>(
-                            valueListenable: _progress,
-                            builder: (_, fraction, child) => _ReaderBottomBar(
-                              fraction: fraction,
-                              state: state,
-                              settings: settings,
-                              paper: paper,
-                            ),
-                          )
-                          .animate()
-                          .fadeIn(duration: UiConstants.fastAnimationDuration)
-                          .slideY(begin: 0.6, curve: Curves.easeOut),
+                  builder: (context) => ValueListenableBuilder<double>(
+                    valueListenable: _progress,
+                    builder: (_, fraction, child) => _ReaderBottomBar(
+                      fraction: fraction,
+                      state: state,
+                      settings: settings,
+                      paper: paper,
+                    ),
+                  ),
                 ),
               ),
               // Zonas de cambio de capítulo en los bordes: se muestran con el
@@ -653,10 +644,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Container(
+                    width: 36,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: paper.accent,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Text(
                     state.currentTitle,
                     style: ReaderTypography.chapterTitle(
-                      fontSize: settings.readerFontSize * 1.35,
+                      fontSize: settings.readerFontSize * 1.48,
                       fontFamily: ReaderFonts.familyFor(
                         settings.readerFontFamily,
                       ),
@@ -666,9 +666,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   ),
                   const SizedBox(height: UiConstants.spaceSm),
                   Text(
-                    'Chapter ${state.currentChapter}'
-                    '${state.totalChapters > 0 ? ' of ${state.totalChapters}' : ''}'
-                    '${wordCount > 0 ? ' · ${TextUtils.readingTime(wordCount)}' : ''}',
+                    [
+                      if (state.currentTitle !=
+                          'Chapter ${state.currentChapter}')
+                        'Chapter ${state.currentChapter}${state.totalChapters > 0 ? ' of ${state.totalChapters}' : ''}'
+                      else if (state.totalChapters > 0)
+                        '${state.totalChapters} chapters',
+                      if (wordCount > 0) TextUtils.readingTime(wordCount),
+                    ].join(' · '),
                     style: ReaderTypography.meta(
                       fontSize: settings.readerFontSize * 0.85,
                       color: paper.mutedText,
@@ -879,18 +884,39 @@ class _ReaderTopBar extends StatelessWidget {
               onPressed: onClose,
             ),
             Expanded(
-              child: Text(
-                state.workTitle ?? 'Reader',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: paper.mutedText, fontSize: 14),
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  alignment: Alignment.centerLeft,
+                  padding: EdgeInsets.zero,
+                  foregroundColor: paper.text,
+                ),
+                onPressed: onWorkInfo,
+                child: Tooltip(
+                  message: 'Work info',
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: Icon(
+                            Icons.info_outline_rounded,
+                            size: 18,
+                            color: paper.accent,
+                          ),
+                        ),
+                        TextSpan(text: '  ${state.workTitle ?? 'Reader'}'),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: paper.text,
+                      fontSize: 13,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Work info',
-              icon: const Icon(Icons.info_outline_rounded),
-              color: paper.text,
-              onPressed: onWorkInfo,
             ),
             IconButton(
               tooltip: 'Chapters',
@@ -945,7 +971,7 @@ class _ReaderBottomBar extends StatelessWidget {
           children: [
             LinearProgressIndicator(
               value: progress,
-              minHeight: 2,
+              minHeight: 3,
               backgroundColor: paper.outline,
               valueColor: AlwaysStoppedAnimation(paper.accent),
             ),
@@ -1249,13 +1275,25 @@ class _ReaderChromeSlot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
     valueListenable: visible,
-    builder: (context, shown, _) =>
-        shown != inverted ? builder(context) : const SizedBox.shrink(),
+    builder: (context, shown, _) {
+      if (inverted) return shown ? const SizedBox.shrink() : builder(context);
+      return IgnorePointer(
+        ignoring: !shown,
+        child: AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : UiConstants.fastAnimationDuration,
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeIn,
+          child: shown ? builder(context) : null,
+        ),
+      );
+    },
   );
 }
 
 /// Lista de capítulos del lector.
-class ChapterListSheet extends StatelessWidget {
+class ChapterListSheet extends StatefulWidget {
   const ChapterListSheet({
     super.key,
     required this.totalChapters,
@@ -1268,11 +1306,33 @@ class ChapterListSheet extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   @override
+  State<ChapterListSheet> createState() => _ChapterListSheetState();
+}
+
+class _ChapterListSheetState extends State<ChapterListSheet> {
+  ScrollController? _scroll;
+  double get _extent => 44 + MediaQuery.textScalerOf(context).scale(20);
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final totalChapters = widget.totalChapters;
+    final currentChapter = widget.currentChapter;
+    final onSelect = widget.onSelect;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SheetHeader(title: 'Chapters'),
+        SheetHeader(
+          title: 'Chapters',
+          subtitle: totalChapters > 0
+              ? 'Reading $currentChapter of $totalChapters'
+              : null,
+        ),
         if (totalChapters <= 0)
           const Padding(
             padding: EdgeInsets.all(UiConstants.spaceXl),
@@ -1281,12 +1341,34 @@ class ChapterListSheet extends StatelessWidget {
         else
           Flexible(
             child: ListView.builder(
+              controller: _scroll ??= ScrollController(
+                initialScrollOffset:
+                    (currentChapter - 3).clamp(0, totalChapters) * _extent,
+              ),
+              itemExtent: _extent,
               itemCount: totalChapters,
               itemBuilder: (context, index) {
                 final number = index + 1;
                 return ListTile(
                   selected: number == currentChapter,
-                  leading: CircleAvatar(child: Text('$number')),
+                  leading: CircleAvatar(
+                    backgroundColor: number == currentChapter
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.surfaceContainer,
+                    foregroundColor: number == currentChapter
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : Theme.of(context).colorScheme.onSurface,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('$number'),
+                      ),
+                    ),
+                  ),
+                  trailing: number == currentChapter
+                      ? const Icon(Icons.menu_book_rounded)
+                      : null,
                   title: Text('Chapter $number'),
                   onTap: () => onSelect(number),
                 );

@@ -41,6 +41,9 @@ class LibrarySection {
   final bool isFavorites;
   final bool isBookmarks;
 
+  String get path =>
+      '/shelf/${shelf?.name ?? (isFavorites ? 'favorites' : 'bookmarks')}';
+
   /// Contador mostrado junto al nombre, cuando se puede calcular de antemano.
   int? countFrom(Map<ShelfTypeEntity, int> counts) =>
       shelf == null ? null : counts[shelf];
@@ -145,7 +148,7 @@ class LibraryPage extends ConsumerWidget {
                       child: Text(
                         'Library',
                         style: AppTypography.display(
-                          fontSize: 26,
+                          fontSize: 28,
                           color: context.colorScheme.onSurface,
                         ),
                       ),
@@ -159,20 +162,35 @@ class LibraryPage extends ConsumerWidget {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  UiConstants.pagePadding,
-                  UiConstants.spaceXxs,
-                  UiConstants.pagePadding,
-                  UiConstants.spaceLg,
-                ),
-                child: Text(
-                  'Everything you saved, grouped by shelf',
-                  style: context.theme.textTheme.bodySmall?.copyWith(
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final section in librarySections.take(2)) ...[
+                      if (section.isBookmarks) const SizedBox(width: 12),
+                      Expanded(
+                        child: _Collection(
+                          section: section,
+                          count: section.isFavorites
+                              ? ref.watch(favoritesProvider).valueOrNull?.length
+                              : ref
+                                    .watch(bookmarksProvider)
+                                    .valueOrNull
+                                    ?.length,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              for (final section in librarySections)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: Text(
+                  'Reading shelves',
+                  style: context.theme.textTheme.headlineMedium,
+                ),
+              ),
+              for (final section in librarySections.skip(2))
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     UiConstants.pagePadding,
@@ -182,12 +200,8 @@ class LibraryPage extends ConsumerWidget {
                   ),
                   child: ShelfTile(
                     section: section,
-                    count: section.countFrom(counts),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ShelfPage(section: section),
-                      ),
-                    ),
+                    count: section.countFrom(counts) ?? 0,
+                    onTap: () => context.push(section.path),
                   ),
                 ),
             ],
@@ -441,6 +455,9 @@ class ShelfTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final accent = theme.brightness == Brightness.dark
+        ? Color.lerp(section.color, Colors.white, .44)!
+        : section.color;
     return Card(
       elevation: 0,
       clipBehavior: Clip.antiAlias,
@@ -449,30 +466,66 @@ class ShelfTile extends StatelessWidget {
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: section.color.withValues(alpha: 0.12),
+            color: accent.withValues(alpha: 0.12),
             borderRadius: BorderRadius.circular(UiConstants.smallBorderRadius),
           ),
-          child: Icon(section.icon, color: section.color, size: 22),
+          child: Icon(section.icon, color: accent, size: 22),
         ),
-        title: Row(
+        title: Text(section.title, style: theme.textTheme.titleSmall),
+        subtitle: Text(section.description, style: theme.textTheme.bodySmall),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(
-              child: Text(section.title, style: theme.textTheme.titleSmall),
-            ),
-            if (count != null) ...[
-              const SizedBox(width: UiConstants.spaceSm),
+            if (count != null && count! > 0)
               Text(
                 '$count',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+                style: theme.textTheme.labelLarge?.copyWith(color: accent),
               ),
-            ],
+            const Icon(Icons.chevron_right_rounded),
           ],
         ),
-        subtitle: Text(section.description, style: theme.textTheme.bodySmall),
-        trailing: const Icon(Icons.chevron_right_rounded),
         onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _Collection extends StatelessWidget {
+  const _Collection({required this.section, required this.count});
+  final LibrarySection section;
+  final int? count;
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final color = section.isFavorites ? scheme.primary : scheme.tertiary;
+    return Material(
+      color: Color.alphaBlend(color.withValues(alpha: .14), scheme.surface),
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => context.push(section.path),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(section.icon, color: color),
+                  const Spacer(),
+                  Text(
+                    count?.toString() ?? '–',
+                    style: context.theme.textTheme.titleMedium?.copyWith(
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Text(section.title, style: context.theme.textTheme.titleMedium),
+            ],
+          ),
+        ),
       ),
     );
   }

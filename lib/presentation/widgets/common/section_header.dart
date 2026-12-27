@@ -35,7 +35,7 @@ class SectionHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(title, style: theme.textTheme.titleMedium),
+                Text(title, style: theme.textTheme.headlineMedium),
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -58,7 +58,13 @@ class SectionHeader extends StatelessWidget {
                 ),
                 visualDensity: VisualDensity.compact,
               ),
-              child: Text(actionLabel!),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(actionLabel!),
+                  const Icon(Icons.chevron_right_rounded, size: 18),
+                ],
+              ),
             ),
         ],
       ),

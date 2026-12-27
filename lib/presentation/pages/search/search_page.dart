@@ -123,6 +123,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final selected = await showModalBottomSheet<SearchFilters>(
       context: context,
       showDragHandle: true,
+      useRootNavigator: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
           final saved = Map<String, dynamic>.from(
@@ -132,6 +133,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             child: ListView(
               shrinkWrap: true,
               children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(
+                    'Saved searches',
+                    style: context.theme.textTheme.headlineMedium,
+                  ),
+                ),
                 ListTile(
                   title: const Text('Save current search'),
                   leading: const Icon(Icons.add),
@@ -328,32 +336,47 @@ class _SearchField extends StatelessWidget {
         UiConstants.pagePadding,
         UiConstants.spaceSm,
       ),
-      child: Row(
+      child: Column(
         children: [
-          Expanded(
-            child: TextField(
-              controller: controller,
-              focusNode: focusNode,
-              textInputAction: TextInputAction.search,
-              onChanged: onChanged,
-              onSubmitted: onSubmitted,
-              decoration: InputDecoration(
-                hintText: 'Works, fandoms, authors, tags',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _ClearButton(
-                  controller: controller,
-                  onClear: onClear,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Search',
+                  style: Theme.of(context).textTheme.displayMedium,
                 ),
               ),
-            ),
+              TextButton.icon(
+                onPressed: onSaved,
+                icon: const Icon(Icons.bookmarks_outlined, size: 18),
+                label: const Text('Saved searches'),
+              ),
+            ],
           ),
-          const SizedBox(width: UiConstants.spaceSm),
-          IconButton(
-            tooltip: 'Saved searches',
-            onPressed: onSaved,
-            icon: const Icon(Icons.bookmarks_outlined),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  focusNode: focusNode,
+                  textInputAction: TextInputAction.search,
+                  onChanged: onChanged,
+                  onSubmitted: onSubmitted,
+                  decoration: InputDecoration(
+                    hintText: 'Title, tag or AO3 link',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _ClearButton(
+                      controller: controller,
+                      onClear: onClear,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: UiConstants.spaceSm),
+              _FilterButton(onFilters: onFilters),
+            ],
           ),
-          _FilterButton(onFilters: onFilters),
         ],
       ),
     );
@@ -505,7 +528,7 @@ class _IdleState extends ConsumerWidget {
                     child: Text(
                       'Recent searches',
                       style: AppTypography.display(
-                        fontSize: 18,
+                        fontSize: 22,
                         color: theme.colorScheme.onSurface,
                       ),
                     ),
@@ -537,12 +560,15 @@ class _HistoryTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final notifier = ref.read(searchProvider.notifier);
     return ListTile(
-      dense: true,
-      leading: const Icon(
-        Icons.history_rounded,
-        size: UiConstants.smallIconSize,
+      leading: CircleAvatar(
+        backgroundColor: context.colorScheme.primaryContainer,
+        child: Icon(
+          Icons.history_rounded,
+          color: context.colorScheme.onPrimaryContainer,
+          size: 20,
+        ),
       ),
-      title: Text(entry.query, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(entry.query, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         TextUtils.timeAgo(entry.timestamp),
         style: context.theme.textTheme.bodySmall,

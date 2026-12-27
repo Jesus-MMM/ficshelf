@@ -34,7 +34,7 @@ class TagChip extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final tint = color ?? scheme.onSurfaceVariant;
-    final isInteractive = onTap != null;
+    final isInteractive = onTap != null || onRemove != null;
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
@@ -46,7 +46,7 @@ class TagChip extends StatelessWidget {
         Flexible(
           child: Text(
             label,
-            maxLines: 1,
+            maxLines: dense ? 1 : 3,
             overflow: TextOverflow.ellipsis,
             style:
                 (dense
@@ -71,7 +71,7 @@ class TagChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(UiConstants.chipBorderRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: onTap ?? onRemove,
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: dense ? 8 : 10,

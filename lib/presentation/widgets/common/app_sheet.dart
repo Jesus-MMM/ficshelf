@@ -20,18 +20,24 @@ class AppSheet {
       context: context,
       isScrollControlled: isScrollControlled,
       useSafeArea: true,
+      useRootNavigator: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       constraints: maxHeightFactor == null
           ? null
           : BoxConstraints(maxHeight: media.size.height * maxHeightFactor),
       builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SheetHandle(),
-            Flexible(child: child),
-          ],
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SheetHandle(),
+              Flexible(child: child),
+            ],
+          ),
         ),
       ),
     );
@@ -55,7 +61,7 @@ class SheetHandle extends StatelessWidget {
           width: 36,
           height: 4,
           decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.outlineVariant,
+            color: Theme.of(context).colorScheme.outline.withValues(alpha: .55),
             borderRadius: BorderRadius.circular(2),
           ),
         ),
@@ -95,7 +101,7 @@ class SheetHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(title, style: theme.textTheme.titleLarge),
+                Text(title, style: theme.textTheme.headlineMedium),
                 if (subtitle != null)
                   Padding(
                     padding: const EdgeInsets.only(top: UiConstants.spaceXxs),

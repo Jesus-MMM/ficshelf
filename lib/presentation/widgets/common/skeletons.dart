@@ -57,7 +57,7 @@ class WorkRailSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: RailMetrics.cardHeight,
+      height: RailMetrics.cardHeight(context),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(
@@ -65,9 +65,9 @@ class WorkRailSkeleton extends StatelessWidget {
         ),
         itemCount: count,
         separatorBuilder: (_, _) => const SizedBox(width: UiConstants.spaceMd),
-        itemBuilder: (_, _) => const ShimmerLoading(
+        itemBuilder: (_, _) => ShimmerLoading(
           width: UiConstants.railCardWidth,
-          height: RailMetrics.cardHeight,
+          height: RailMetrics.cardHeight(context),
           borderRadius: UiConstants.cardBorderRadius,
         ),
       ),
@@ -81,7 +81,8 @@ class RailMetrics {
   RailMetrics._();
 
   static const double coverHeight = 92;
-  static const double cardHeight = 176;
+  static double cardHeight(BuildContext context) =>
+      coverHeight + 44 + MediaQuery.textScalerOf(context).scale(86);
 }
 
 /// Esqueleto de una rejilla de estanterías (Biblioteca).

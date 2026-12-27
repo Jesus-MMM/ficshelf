@@ -13,7 +13,7 @@ class AppColors {
   AppColors._();
 
   /// Color de marca. Única fuente de "acento" en toda la app.
-  static const Color primary = Color(0xFF4F46E5);
+  static const Color primary = Color(0xFFA03545);
 
   /// Rosa reservado semánticamente para favoritos. No se usa como acento.
   static const Color favorite = Color(0xFFE11D48);
@@ -35,6 +35,6 @@ class AppColors {
   static const Color dropped = Color(0xFF6B7280);
 
   // Fondos base --------------------------------------------------------------
-  static const Color darkBackground = Color(0xFF0F1115);
-  static const Color lightBackground = Color(0xFFF7F7F9);
+  static const Color darkBackground = Color(0xFF141317);
+  static const Color lightBackground = Color(0xFFF8F5F1);
 }

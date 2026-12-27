@@ -56,6 +56,14 @@ final appRouter = GoRouter(
       ],
     ),
 
+    for (final section in librarySections)
+      GoRoute(
+        path: section.path,
+        pageBuilder: (_, state) => _slideUpPage(
+          state: state,
+          child: ShelfPage(section: section),
+        ),
+      ),
     // Detalle de obra: entra desde varias pestañas, siempre a pantalla completa.
     GoRoute(
       path: '/work/:workId',
@@ -107,9 +115,10 @@ CustomTransitionPage<void> _slideUpPage({
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,
-    transitionDuration: const Duration(milliseconds: 280),
-    reverseTransitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: const Duration(milliseconds: 240),
+    reverseTransitionDuration: const Duration(milliseconds: 180),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) return child;
       final curved = animation.drive(CurveTween(curve: Curves.easeOutCubic));
       return FadeTransition(
         opacity: curved,
@@ -132,10 +141,15 @@ CustomTransitionPage<void> _fadePage({
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,
-    transitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: const Duration(milliseconds: 180),
     reverseTransitionDuration: const Duration(milliseconds: 180),
     transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-        FadeTransition(opacity: animation, child: child),
+        MediaQuery.disableAnimationsOf(context)
+        ? child
+        : FadeTransition(
+            opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+            child: child,
+          ),
   );
 }
 
@@ -145,12 +159,17 @@ enum AppTab {
   search('/search', Icons.search_rounded, Icons.search_rounded, 'Search'),
   library(
     '/library',
-    Icons.local_library_outlined,
-    Icons.local_library_rounded,
+    Icons.collections_bookmark_outlined,
+    Icons.collections_bookmark_rounded,
     'Library',
   ),
   history('/history', Icons.history_rounded, Icons.history_rounded, 'History'),
-  settings('/settings', Icons.tune_rounded, Icons.tune_rounded, 'Settings');
+  settings(
+    '/settings',
+    Icons.settings_outlined,
+    Icons.settings_rounded,
+    'Settings',
+  );
 
   const AppTab(this.path, this.icon, this.selectedIcon, this.label);
 
@@ -168,7 +187,7 @@ class HomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: shell,
+      body: _TabEntrance(index: shell.currentIndex, child: shell),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(
@@ -176,6 +195,9 @@ class HomeShell extends StatelessWidget {
           ),
         ),
         child: NavigationBar(
+          animationDuration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
           selectedIndex: shell.currentIndex,
           onDestinationSelected: (index) {
             if (index == shell.currentIndex) return;
@@ -192,6 +214,51 @@ class HomeShell extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// Mantener el mismo árbol de navegación conserva los campos y el scroll.
+class _TabEntrance extends StatefulWidget {
+  const _TabEntrance({required this.index, required this.child});
+  final int index;
+  final Widget child;
+  @override
+  State<_TabEntrance> createState() => _TabEntranceState();
+}
+
+class _TabEntranceState extends State<_TabEntrance>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 190),
+    value: 1,
+  );
+  @override
+  void didUpdateWidget(_TabEntrance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = MediaQuery.disableAnimationsOf(context)
+        ? const AlwaysStoppedAnimation<double>(1)
+        : _controller.drive(CurveTween(curve: Curves.easeOutCubic));
+    return FadeTransition(
+      opacity: motion.drive(Tween(begin: .48, end: 1.0)),
+      child: SlideTransition(
+        position: motion.drive(
+          Tween(begin: const Offset(0, .015), end: Offset.zero),
+        ),
+        child: widget.child,
       ),
     );
   }

@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/ui_constants.dart';
 import '../../../core/extensions/context_extensions.dart';
 import '../../../core/errors/result.dart';
-import '../../../core/theme/typography.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/reading_history_entity.dart';
 import '../../../domain/entities/work_entity.dart';
@@ -35,13 +34,46 @@ class HomeView extends ConsumerWidget {
       return isAuthenticated
           ? _EmptyLibrary(onSearch: () => context.go('/search'))
           : ListView(
-              padding: const EdgeInsets.all(UiConstants.pagePadding),
               children: [
                 const _Greeting(isAuthenticated: false),
-                const SizedBox(height: UiConstants.spaceLg),
-                const _SignInBanner(),
-                const SizedBox(height: UiConstants.spaceLg),
-                const _QuickActions(),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Card(
+                    color: context.colorScheme.primaryContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Find your next read',
+                            style: context.theme.textTheme.displayMedium
+                                ?.copyWith(
+                                  color: context.colorScheme.onPrimaryContainer,
+                                ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Search by title, fandom or author, or paste a link to an AO3 work.',
+                            style: context.theme.textTheme.bodyMedium?.copyWith(
+                              color: context.colorScheme.onPrimaryContainer,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
+                            onPressed: () => context.go('/search'),
+                            icon: const Icon(Icons.search),
+                            label: const Text('Search AO3'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: _SignInBanner(),
+                ),
               ],
             );
     }
@@ -55,35 +87,10 @@ class HomeView extends ConsumerWidget {
             child: _Greeting(isAuthenticated: isAuthenticated),
           ),
         ),
-        if (!isAuthenticated)
-          SliverToBoxAdapter(
-            child: ResponsiveContent(
-              child: const Padding(
-                padding: EdgeInsets.fromLTRB(
-                  UiConstants.pagePadding,
-                  0,
-                  UiConstants.pagePadding,
-                  UiConstants.spaceLg,
-                ),
-                child: _SignInBanner(),
-              ),
-            ),
-          ),
-        const SliverToBoxAdapter(
-          child: ResponsiveContent(
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: UiConstants.pagePadding,
-              ),
-              child: _QuickActions(),
-            ),
-          ),
-        ),
         if (state.continueReading.isNotEmpty) ...[
           SliverToBoxAdapter(
             child: SectionHeader(
               title: 'Continue reading',
-              subtitle: 'Pick up where you left off',
               actionLabel: 'See all',
               onAction: () => context.go('/history'),
               padding: const EdgeInsets.fromLTRB(
@@ -103,7 +110,10 @@ class HomeView extends ConsumerWidget {
                 child: Column(
                   children: [
                     for (final entry in state.continueReading.take(3)) ...[
-                      _ContinueReadingItem(entry: entry),
+                      _ContinueReadingItem(
+                        entry: entry,
+                        featured: entry == state.continueReading.first,
+                      ),
                       const SizedBox(height: UiConstants.spaceSm),
                     ],
                   ],
@@ -112,6 +122,13 @@ class HomeView extends ConsumerWidget {
             ),
           ),
         ],
+        if (state.continueReading.isEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: _QuickActions(),
+            ),
+          ),
         if (state.favorites.isNotEmpty) ...[
           SliverToBoxAdapter(
             child: SectionHeader(
@@ -142,7 +159,6 @@ class HomeView extends ConsumerWidget {
           const SliverToBoxAdapter(
             child: SectionHeader(
               title: 'Recently read',
-              actionLabel: 'History',
               padding: EdgeInsets.fromLTRB(
                 UiConstants.pagePadding,
                 UiConstants.sectionPadding,
@@ -164,6 +180,10 @@ class HomeView extends ConsumerWidget {
             ),
           ),
         ],
+        if (!isAuthenticated)
+          const SliverToBoxAdapter(
+            child: Padding(padding: EdgeInsets.all(16), child: _SignInBanner()),
+          ),
         const SliverToBoxAdapter(child: SizedBox(height: UiConstants.spaceXl)),
       ],
     );
@@ -183,42 +203,32 @@ class _Greeting extends StatelessWidget {
         UiConstants.pagePadding,
         UiConstants.spaceLg,
         UiConstants.spaceSm,
-        UiConstants.spaceLg,
+        0,
       ),
       child: Row(
         children: [
+          Icon(
+            Icons.auto_stories_rounded,
+            color: theme.colorScheme.primary,
+            size: 28,
+          ),
+          const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'FicShelf',
-                  style: AppTypography.display(
-                    fontSize: 26,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  isAuthenticated
-                      ? 'Your library, ready to continue'
-                      : 'Read and discover fanfiction',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+            child: Text('FicShelf', style: theme.textTheme.displayMedium),
+          ),
+          IconButton.filledTonal(
+            icon: const Icon(Icons.download_outlined),
+            tooltip: 'Downloads',
+            onPressed: () => context.push('/downloads'),
           ),
           IconButton(
-            icon: const Icon(Icons.person_outline_rounded),
+            icon: Icon(
+              isAuthenticated
+                  ? Icons.account_circle
+                  : Icons.person_outline_rounded,
+            ),
             tooltip: 'Profile',
             onPressed: () => context.push('/profile'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.tune_rounded),
-            tooltip: 'Settings',
-            onPressed: () => context.go('/settings'),
           ),
         ],
       ),
@@ -247,7 +257,7 @@ class _SignInBanner extends StatelessWidget {
                   Text('Sign in to AO3', style: theme.textTheme.titleSmall),
                   const SizedBox(height: 2),
                   Text(
-                    'Sync bookmarks and keep your session between devices',
+                    'Access works for registered readers',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -347,13 +357,15 @@ class _QuickAction extends StatelessWidget {
 }
 
 class _ContinueReadingItem extends ConsumerWidget {
-  const _ContinueReadingItem({required this.entry});
+  const _ContinueReadingItem({required this.entry, required this.featured});
+  final bool featured;
 
   final ReadingHistoryEntity entry;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return ContinueReadingCard(
+      featured: featured,
       workId: entry.workId,
       workTitle: entry.workTitle,
       chapterNumber: entry.chapterNumber,
@@ -390,7 +402,7 @@ class _FavoritesRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: RailMetrics.cardHeight,
+      height: RailMetrics.cardHeight(context),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(

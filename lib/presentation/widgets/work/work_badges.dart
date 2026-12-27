@@ -237,13 +237,15 @@ class _Badge extends StatelessWidget {
             Icon(icon, size: dense ? 12 : 14, color: color),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style:
-                (dense
-                        ? theme.textTheme.labelSmall
-                        : theme.textTheme.labelMedium)
-                    ?.copyWith(color: color),
+          Flexible(
+            child: Text(
+              label,
+              style:
+                  (dense
+                          ? theme.textTheme.labelSmall
+                          : theme.textTheme.labelMedium)
+                      ?.copyWith(color: color),
+            ),
           ),
         ],
       ),
