@@ -44,9 +44,9 @@ void main() {
   });
 
   group('SearchFilters', () {
-    test('defaults to kudos, descending, first page', () {
+    test('defaults to best match, descending, first page', () {
       const filters = SearchFilters();
-      expect(filters.sortColumn, 'kudos_count');
+      expect(filters.sortColumn, '_score');
       expect(filters.sortDirection, 'desc');
       expect(filters.page, 1);
     });
@@ -156,7 +156,7 @@ void main() {
           sortDirection: 'desc',
         ),
         beforeApply: (tester) async {
-          expect(find.text('1 filter applied'), findsOneWidget);
+          expect(find.text('2 filters applied'), findsOneWidget);
 
           await tester.tap(find.text('Reset'));
           await tester.pumpAndSettle();
@@ -164,10 +164,9 @@ void main() {
         },
       );
 
-      expect(applied!.sortColumn, 'kudos_count');
+      expect(applied!.sortColumn, '_score');
       expect(applied.sortDirection, 'desc');
-      // Reset sólo toca lo que la hoja edita.
-      expect(applied.fandoms, 'Star Wars');
+      expect(applied.fandoms, isNull);
     });
   });
 }

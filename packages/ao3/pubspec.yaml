@@ -1,7 +1,9 @@
-name: ao3
-description: This is an unofficial API that lets you access some of AO3's (archiveofourown.org) data through dart.
+name: ao3_client
+description: Local module of ficshelf based on ao3 0.0.33 (pub.dev), with patches for Cloudflare/WebView, timeouts and auth. Not published.
 
-version: 0.0.33
+publish_to: none
+
+version: 0.0.33+1
 # repository: https://github.com/my_org/my_repo
 
 environment:

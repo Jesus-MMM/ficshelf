@@ -12,7 +12,10 @@ import 'database_provider.dart';
 import 'settings_provider.dart';
 
 final translationRepositoryProvider = Provider<TranslationRepository>((ref) {
-  return TranslationRepositoryImpl(remoteDataSource: TranslationRemoteDataSource());
+  return TranslationRepositoryImpl(
+    database: ref.read(databaseProvider),
+    remoteDataSource: TranslationRemoteDataSource(),
+  );
 });
 
 /// Clave del proveedor guardada en el almacenamiento seguro.
@@ -30,9 +33,10 @@ final translationApiKeyProvider = FutureProvider<String?>((ref) {
 /// Se mantiene separada del `readerProvider` porque tiene otro ritmo: el lector
 /// descarga en cuanto puede, esto sólo cuando el usuario pide traducir, y sus
 /// estados no deben poder tumbar la lectura.
-final chapterTranslationProvider =
-    StateNotifierProvider.family<ChapterTranslationNotifier, ChapterTranslationState, int>(
-        (ref, workId) => ChapterTranslationNotifier(ref, workId));
+final chapterTranslationProvider = StateNotifierProvider.autoDispose
+    .family<ChapterTranslationNotifier, ChapterTranslationState, int>(
+      (ref, workId) => ChapterTranslationNotifier(ref, workId),
+    );
 
 class ChapterTranslationState {
   const ChapterTranslationState({
@@ -58,7 +62,8 @@ class ChapterTranslationState {
   /// Capítulo al que pertenece [error], para mostrar el reintento en su sitio.
   final int? errorChapter;
 
-  TranslatedChapter? translationFor(int chapterNumber) => chapters[chapterNumber];
+  TranslatedChapter? translationFor(int chapterNumber) =>
+      chapters[chapterNumber];
 
   bool isTranslating(int chapterNumber) => translating.contains(chapterNumber);
 
@@ -71,19 +76,19 @@ class ChapterTranslationState {
     bool clearError = false,
     String? error,
     int? errorChapter,
-  }) =>
-      ChapterTranslationState(
-        chapters: chapters ?? this.chapters,
-        config: config ?? this.config,
-        translating: translating ?? this.translating,
-        error: clearError ? null : (error ?? this.error),
-        errorChapter: clearError ? null : (errorChapter ?? this.errorChapter),
-      );
+  }) => ChapterTranslationState(
+    chapters: chapters ?? this.chapters,
+    config: config ?? this.config,
+    translating: translating ?? this.translating,
+    error: clearError ? null : (error ?? this.error),
+    errorChapter: clearError ? null : (errorChapter ?? this.errorChapter),
+  );
 }
 
-class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> {
+class ChapterTranslationNotifier
+    extends StateNotifier<ChapterTranslationState> {
   ChapterTranslationNotifier(this._ref, this.workId)
-      : super(const ChapterTranslationState());
+    : super(const ChapterTranslationState());
 
   final Ref _ref;
   final int workId;
@@ -101,16 +106,25 @@ class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> 
   /// hay nada que traducir, no hace nada. Se llama en cada cambio de capítulo
   /// del lector y de los ajustes, que es la forma de no tener que sincronizar
   /// nada entre ambos.
-  Future<void> sync({required int chapterNumber, required String? html, bool? enabled}) async {
+  Future<void> sync({
+    required int chapterNumber,
+    required String? html,
+    bool? enabled,
+  }) async {
     if (!mounted) return;
 
-    final settings = _ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final settings =
+        _ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
     final shouldTranslate = enabled ?? settings.translationAutoTranslate;
     final config = await _configFor(settings);
     if (!mounted) return;
 
     if (state.config?.identity != config.identity) {
-      state = state.copyWith(config: config, chapters: const {}, clearError: true);
+      state = state.copyWith(
+        config: config,
+        chapters: const {},
+        clearError: true,
+      );
     }
 
     if (!shouldTranslate || html == null || html.isEmpty) {
@@ -130,22 +144,36 @@ class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> 
   }
 
   /// Traduce el capítulo ahora, aunque la traducción automática esté apagada.
-  Future<void> translateNow({required int chapterNumber, required String? html}) =>
-      sync(chapterNumber: chapterNumber, html: html, enabled: true);
+  Future<void> translateNow({
+    required int chapterNumber,
+    required String? html,
+  }) => sync(chapterNumber: chapterNumber, html: html, enabled: true);
 
   /// Descarta la traducción de un capítulo y la vuelve a pedir.
-  Future<void> retranslate({required int chapterNumber, required String? html}) async {
+  Future<void> retranslate({
+    required int chapterNumber,
+    required String? html,
+  }) async {
     _forget(chapterNumber);
     if (!mounted) return;
-    final settings = _ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
-    await _translate(chapterNumber, html ?? '', await _configFor(settings));
+    final settings =
+        _ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final config = await _configFor(settings);
+    if (mounted) {
+      await _translate(chapterNumber, html ?? '', config, refresh: true);
+    }
   }
 
   void clear() {
     _forget(null);
   }
 
-  Future<void> _translate(int chapterNumber, String html, TranslationConfig config) async {
+  Future<void> _translate(
+    int chapterNumber,
+    String html,
+    TranslationConfig config, {
+    bool refresh = false,
+  }) async {
     _inFlight.add(chapterNumber);
     state = state.copyWith(
       translating: {...state.translating, chapterNumber},
@@ -155,6 +183,7 @@ class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> 
     final result = await _ref
         .read(translationRepositoryProvider)
         .translateChapter(
+          refresh: refresh,
           chapterNumber: chapterNumber,
           html: html,
           config: config,
@@ -166,7 +195,11 @@ class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> 
     if (result is Success<TranslatedChapter>) {
       final translated = result.data;
       state = state.copyWith(
-        chapters: {...state.chapters, chapterNumber: translated},
+        chapters: {
+          for (final item in state.chapters.entries)
+            if ((item.key - chapterNumber).abs() <= 3) item.key: item.value,
+          chapterNumber: translated,
+        },
         translating: {...state.translating}..remove(chapterNumber),
         clearError: true,
       );
@@ -187,7 +220,9 @@ class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> 
   Future<TranslationConfig> _configFor(SettingsEntity settings) async {
     // El almacén seguro sólo se toca cuando el proveedor sabe usar una clave:
     // los que no, no la usan y la lectura no es gratis.
-    final key = settings.translationProvider.usesApiKey ? await _readApiKey() : null;
+    final key = settings.translationProvider.usesApiKey
+        ? await _readApiKey()
+        : null;
     return TranslationConfig.fromSettings(settings, apiKey: key);
   }
 
@@ -205,7 +240,8 @@ class ChapterTranslationNotifier extends StateNotifier<ChapterTranslationState> 
       return;
     }
     if (!state.chapters.containsKey(chapterNumber)) return;
-    final chapters = Map<int, TranslatedChapter>.of(state.chapters)..remove(chapterNumber);
+    final chapters = Map<int, TranslatedChapter>.of(state.chapters)
+      ..remove(chapterNumber);
     state = state.copyWith(chapters: chapters, clearError: true);
   }
 }

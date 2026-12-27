@@ -9,6 +9,7 @@ abstract class TranslationRepository {
   /// nada, por ejemplo porque el capítulo ya estaba en el idioma destino.
   Future<Result<TranslatedChapter>> translateChapter({
     required int chapterNumber,
+    bool refresh = false,
     required String html,
     required TranslationConfig config,
   });

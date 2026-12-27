@@ -406,7 +406,7 @@ void limitRequests({bool limit = true}) {
 Future<void> loadFandoms() async {
   // Resolving the package's Uri and getting Directory only once.
   final dirUri =
-      await Isolate.resolvePackageUri(Uri.parse('package:ao3/ao3.dart'));
+      await Isolate.resolvePackageUri(Uri.parse('package:ao3_client/ao3.dart'));
   final fandomPath =
       path.join(path.dirname(path.fromUri(dirUri)), 'resources', 'fandoms');
   var directory = Directory(fandomPath);
@@ -431,7 +431,7 @@ Future<void> loadFandoms() async {
 Future<void> loadLanguages() async {
   // Resolving package URI
   final dirUri =
-      await Isolate.resolvePackageUri(Uri.parse('package:ao3/ao3.dart'));
+      await Isolate.resolvePackageUri(Uri.parse('package:ao3_client/ao3.dart'));
 
   final languagePath =
       path.join(path.dirname(path.fromUri(dirUri)), 'resources', 'languages');

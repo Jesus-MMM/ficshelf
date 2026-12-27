@@ -1,4 +1,4 @@
-import 'package:ao3/ao3.dart' as ao3;
+import 'package:ao3_client/ao3.dart' as ao3;
 import 'package:ficshelf/core/errors/exceptions.dart';
 import 'package:ficshelf/data/datasources/remote/ao3_remote_datasource.dart';
 import 'package:cookie_jar/cookie_jar.dart';

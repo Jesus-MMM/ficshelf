@@ -70,13 +70,14 @@ class Work {
     if (authors.isEmpty) {
       return [];
     }
-    final formattedAuthors =
-        authors.first.text.replaceAll("\n", "").split(", ");
-    final authorList = <User>[];
-    for (final author in formattedAuthors) {
-      final user = User(author, session: _session, load: false);
-      authorList.add(user);
-    }
+    final links = authors.first.querySelectorAll('a[rel="author"]');
+    final names = links.isEmpty
+        ? authors.first.text.split(',')
+        : links.map((link) => link.text);
+    final authorList = [
+      for (final name in names)
+        if (name.trim().isNotEmpty) User(name.trim(), session: _session, load: false),
+    ];
     _authors = authorList;
     return authorList;
   }
@@ -883,6 +884,9 @@ bool get isBookmarked {
       Response req = await requester.request(url, session: _session);
       _soup = parse(req.data);
     }
+    _authors = null;
+    _categories = null;
+    chapters.clear();
     heading = _soup!.querySelector("h2.heading")?.text;
     if (heading?.contains("Error 404") ?? false) {
       throw utils.InvalidIdError("Cannot find work");
@@ -894,6 +898,10 @@ bool get isBookmarked {
       loadChapters();
     }
   }
+
+  /// The work page already contains chapter one. Avoid requesting it again.
+  String? get firstChapterHtml =>
+      _soup?.querySelector("#chapters div[role='article']")?.innerHtml;
 
   Future<void> loadChapterIds() async {
     if (!loaded) {

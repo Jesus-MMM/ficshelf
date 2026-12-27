@@ -1,3 +1,4 @@
+import '../../../core/constants/translation_constants.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/constants/ui_constants.dart';
@@ -56,18 +57,20 @@ enum SearchRating {
 /// el provider al pulsar "Apply", para que cancelar no deje la búsqueda a
 /// medias.
 class SearchFilterSheet extends StatefulWidget {
-  const SearchFilterSheet({super.key, required this.initial});
+  const SearchFilterSheet({super.key, required this.initial, this.suggest});
+  final Future<List<String>> Function(String, String)? suggest;
 
   final SearchFilters initial;
 
   /// Abre la hoja y devuelve los filtros aplicados, o `null` si se cancela.
   static Future<SearchFilters?> show(
     BuildContext context,
-    SearchFilters initial,
-  ) {
+    SearchFilters initial, {
+    Future<List<String>> Function(String, String)? suggest,
+  }) {
     return AppSheet.show<SearchFilters>(
       context: context,
-      child: SearchFilterSheet(initial: initial),
+      child: SearchFilterSheet(initial: initial, suggest: suggest),
     );
   }
 
@@ -83,6 +86,47 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
     text: widget.initial.maxWords?.toString() ?? '',
   );
 
+  late final _fields = {
+    for (final label in [
+      'Title',
+      'Author',
+      'Fandom',
+      'Characters',
+      'Relationships',
+      'Tags',
+      'Exclude tags',
+    ])
+      label: TextEditingController(text: widget.initial.advanced[label]),
+  };
+  late String? _language = widget.initial.language;
+  late int? _category = widget.initial.category;
+  String? _value(String label) {
+    final v = _fields[label]!.text.trim();
+    return v.isEmpty ? null : v;
+  }
+
+  int _revision = 0;
+  String? _editing;
+  List<String> _options = [];
+  Future<void> _changed(String label, String text) async {
+    final request = ++_revision;
+    setState(() {
+      _editing = label;
+      _options = [];
+    });
+    final term = text.split(',').last.trim();
+    if (label == 'Title' ||
+        label == 'Author' ||
+        term.length < 2 ||
+        widget.suggest == null) {
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (!mounted || request != _revision) return;
+    final options = await widget.suggest!(label, term);
+    if (mounted && request == _revision) setState(() => _options = options);
+  }
+
   late int? _rating = widget.initial.rating;
   late bool? _completed = widget.initial.completionStatus;
   late SearchSort _sort = SearchSort.fromColumn(widget.initial.sortColumn);
@@ -90,22 +134,28 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
 
   @override
   void dispose() {
+    for (final field in _fields.values) {
+      field.dispose();
+    }
     _minWords.dispose();
     _maxWords.dispose();
     super.dispose();
   }
 
   int? get _activeCount =>
+      _fields.keys.where((k) => _value(k) != null).length +
+      (_language == null ? 0 : 1) +
+      (_category == null ? 0 : 1) +
       (_rating != null ? 1 : 0) +
       (_completed != null ? 1 : 0) +
       ((_minWords.text.trim().isNotEmpty || _maxWords.text.trim().isNotEmpty)
           ? 1
           : 0) +
       // El orden también es un filtro cuando se sale del que la app aplica
-      // por defecto (kudos, descendente): es lo mismo que cuenta la pantalla
+      // por defecto (relevancia, descendente): es lo mismo que cuenta la pantalla
       // de búsqueda, y así el encabezado no dice "No filters applied" con un
       // sort puesto ni el Reset queda deshabilitado.
-      ((_sort != SearchSort.kudos || !_descending) ? 1 : 0);
+      ((_sort != SearchSort.bestMatch || !_descending) ? 1 : 0);
 
   @override
   Widget build(BuildContext context) {
@@ -178,6 +228,82 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
                 ],
               ),
               const SizedBox(height: UiConstants.spaceXl),
+              ExpansionTile(
+                title: const Text('Advanced search'),
+                subtitle: const Text('Title, author, tags and language'),
+                tilePadding: EdgeInsets.zero,
+                children: [
+                  for (final field in _fields.entries) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: TextField(
+                        controller: field.value,
+                        decoration: InputDecoration(labelText: field.key),
+                        onChanged: (text) => _changed(field.key, text),
+                      ),
+                    ),
+                    if (_editing == field.key)
+                      for (final option in _options.take(5))
+                        ListTile(
+                          dense: true,
+                          title: Text(option),
+                          onTap: () {
+                            final parts = field.value.text.split(',')
+                              ..removeLast();
+                            field.value.text = [...parts, option].join(', ');
+                            setState(() {
+                              _revision++;
+                              _options = [];
+                            });
+                          },
+                        ),
+                  ],
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('lang:$_language'),
+                    isExpanded: true,
+                    initialValue: _language,
+                    decoration: const InputDecoration(labelText: 'Language'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: null,
+                        child: Text('Any language'),
+                      ),
+                      for (final lang in TranslationConstants.languages)
+                        DropdownMenuItem(
+                          value: lang.code,
+                          child: Text(lang.label),
+                        ),
+                      if (_language != null &&
+                          !TranslationConstants.languages.any(
+                            (l) => l.code == _language,
+                          ))
+                        DropdownMenuItem(
+                          value: _language,
+                          child: Text(_language!),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _language = v),
+                  ),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey('category:$_category'),
+                    initialValue: _category,
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: null,
+                        child: Text('Any category'),
+                      ),
+                      for (final cat in SearchFilters.categories.entries)
+                        DropdownMenuItem(
+                          value: cat.key,
+                          child: Text(cat.value),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => _category = v),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
               Text('Word count', style: theme.textTheme.titleSmall),
               const SizedBox(height: UiConstants.spaceSm),
               Row(
@@ -259,14 +385,18 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
 
   void _reset() {
     setState(() {
+      _revision++;
+      _options = [];
+      _language = null;
+      _category = null;
+      for (final field in _fields.values) {
+        field.clear();
+      }
       _minWords.clear();
       _maxWords.clear();
       _rating = null;
       _completed = null;
-      // Por defecto la app ordena por kudos descendente (SearchFilters), no
-      // por relevancia: Reset tiene que devolver exactamente eso para que el
-      // contador vuelva a cero.
-      _sort = SearchSort.kudos;
+      _sort = SearchSort.bestMatch;
       _descending = true;
     });
   }
@@ -276,21 +406,18 @@ class _SearchFilterSheetState extends State<SearchFilterSheet> {
     final max = int.tryParse(_maxWords.text.trim());
     final initial = widget.initial;
 
-    // Se parte de los filtros que ya había y se sobreescriben los seis campos
-    // que edita la hoja: los que aún no tienen UI (título, autor, fandoms,
-    // rangos de hits/kudos…) viajan intactos para que ninguna edición los
-    // pierda. Los seis editados se escriben tal cual, nulos incluidos, para
-    // que "Any" y los campos vacíos borren de verdad lo que venía puesto.
     Navigator.of(context).pop(
       SearchFilters(
         anyField: initial.anyField,
-        title: initial.title,
-        author: initial.author,
-        fandoms: initial.fandoms,
-        characters: initial.characters,
-        relationships: initial.relationships,
-        tags: initial.tags,
-        language: initial.language,
+        title: _value('Title'),
+        author: _value('Author'),
+        fandoms: _value('Fandom'),
+        characters: _value('Characters'),
+        relationships: _value('Relationships'),
+        tags: _value('Tags'),
+        excludedTags: _value('Exclude tags'),
+        language: _language,
+        category: _category,
         rating: _rating,
         completionStatus: _completed,
         minWords: min,

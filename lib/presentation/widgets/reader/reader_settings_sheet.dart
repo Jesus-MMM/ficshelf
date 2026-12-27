@@ -129,7 +129,9 @@ class ReaderSettingsSheet extends ConsumerWidget {
                       (UiConstants.readerMaxFontSize -
                               UiConstants.readerMinFontSize)
                           .round(),
-                  onChanged: notifier.updateReaderFontSize,
+                  onChanged: (value) =>
+                      notifier.updateReaderFontSize(value, debounceSave: true),
+                  onChangeEnd: (_) => notifier.flushPendingSave(),
                 ),
               ),
               _Label(text: 'Line spacing'),
@@ -143,7 +145,11 @@ class ReaderSettingsSheet extends ConsumerWidget {
                   min: UiConstants.readerMinLineHeight,
                   max: UiConstants.readerMaxLineHeight,
                   divisions: 10,
-                  onChanged: notifier.updateReaderLineHeight,
+                  onChanged: (value) => notifier.updateReaderLineHeight(
+                    value,
+                    debounceSave: true,
+                  ),
+                  onChangeEnd: (_) => notifier.flushPendingSave(),
                 ),
               ),
               _Label(text: 'Page margins'),
@@ -159,7 +165,9 @@ class ReaderSettingsSheet extends ConsumerWidget {
                   divisions: 14,
                   onChanged: (value) => notifier.updateSettings(
                     settings.copyWith(readerMargin: value),
+                    debounceSave: true,
                   ),
+                  onChangeEnd: (_) => notifier.flushPendingSave(),
                 ),
               ),
               const SizedBox(height: UiConstants.spaceMd),

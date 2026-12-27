@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'settings_provider.dart';
+import 'download_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/errors/result.dart';
 import '../../domain/entities/bookmark_entity.dart';
@@ -93,6 +96,11 @@ class FavoriteController {
         : await repository.addFavorite(work);
     final succeeded = result is Success<void>;
     if (succeeded) _invalidate(work.id);
+    if (succeeded &&
+        !wasFavorite &&
+        _ref.read(settingsProvider).valueOrNull?.autoDownload == true) {
+      unawaited(_ref.read(downloadRepositoryProvider).downloadWork(work.id));
+    }
     return succeeded ? !wasFavorite : null;
   }
 

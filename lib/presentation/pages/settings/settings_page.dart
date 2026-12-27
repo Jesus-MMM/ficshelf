@@ -38,7 +38,9 @@ class SettingsPage extends ConsumerWidget {
       appBar: AppBar(title: const Text('Settings')),
       body: settingsAsync.isLoading && settingsAsync.valueOrNull == null
           ? const RowListSkeleton()
-          : _SettingsBody(settings: settingsAsync.valueOrNull ?? const SettingsEntity()),
+          : _SettingsBody(
+              settings: settingsAsync.valueOrNull ?? const SettingsEntity(),
+            ),
     );
   }
 }
@@ -53,8 +55,10 @@ class _SettingsBody extends ConsumerWidget {
     final notifier = ref.read(settingsProvider.notifier);
     final themeMode = ref.watch(themeModeProvider);
 
-    void update(SettingsEntity Function(SettingsEntity) change) =>
-        notifier.updateSettings(change(settings));
+    void update(
+      SettingsEntity Function(SettingsEntity) change, {
+      bool debounce = false,
+    }) => notifier.updateSettings(change(settings), debounceSave: debounce);
 
     return ListView(
       padding: const EdgeInsets.all(UiConstants.pagePadding),
@@ -139,10 +143,54 @@ class _SettingsBody extends ConsumerWidget {
             ),
             _TileDivider(),
             SwitchListTile(
+              title: const Text('Continuous reading'),
+              subtitle: const Text(
+                'Open the next chapter when you reach the end',
+              ),
+              value: settings.continuousReading,
+              onChanged: (v) => update((s) => s.copyWith(continuousReading: v)),
+            ),
+            SwitchListTile(
+              title: const Text('Auto-scroll'),
+              value: settings.readerAutoScroll,
+              onChanged: (v) => update((s) => s.copyWith(readerAutoScroll: v)),
+            ),
+            if (settings.readerAutoScroll)
+              _SliderTile(
+                title: 'Scroll speed',
+                valueLabel:
+                    '${(settings.readerAutoScrollSpeed * 60).round()} px/s',
+                value: settings.readerAutoScrollSpeed,
+                min: 0.1,
+                max: 1,
+                divisions: 9,
+                onChanged: (v) => update(
+                  (s) => s.copyWith(readerAutoScrollSpeed: v),
+                  debounce: true,
+                ),
+                onChangeEnd: (_) => notifier.flushPendingSave(),
+              ),
+            _SliderTile(
+              title: 'Preload chapters',
+              valueLabel: '${settings.prefetchCount}',
+              value: settings.prefetchCount.toDouble(),
+              min: 0,
+              max: 3,
+              divisions: 3,
+              onChanged: (v) => update(
+                (s) => s.copyWith(prefetchCount: v.round()),
+                debounce: true,
+              ),
+              onChangeEnd: (_) => notifier.flushPendingSave(),
+            ),
+            SwitchListTile(
               title: const Text('Keep screen on'),
-              subtitle: const Text('Prevents the display from sleeping while reading'),
+              subtitle: const Text(
+                'Prevents the display from sleeping while reading',
+              ),
               value: settings.readerKeepScreenOn,
-              onChanged: (v) => update((s) => s.copyWith(readerKeepScreenOn: v)),
+              onChanged: (v) =>
+                  update((s) => s.copyWith(readerKeepScreenOn: v)),
             ),
           ],
         ),
@@ -155,7 +203,7 @@ class _SettingsBody extends ConsumerWidget {
           children: [
             SwitchListTile(
               title: const Text('Auto-download'),
-              subtitle: const Text('Download chapters when a work is bookmarked'),
+              subtitle: const Text('Save works when added to local favorites'),
               value: settings.autoDownload,
               onChanged: (v) => update((s) => s.copyWith(autoDownload: v)),
             ),
@@ -182,7 +230,9 @@ class _SettingsBody extends ConsumerWidget {
           children: [
             SwitchListTile(
               title: const Text('Save search history'),
-              subtitle: const Text('Keeps recent searches to repeat them faster'),
+              subtitle: const Text(
+                'Keeps recent searches to repeat them faster',
+              ),
               value: settings.saveSearchHistory,
               onChanged: (v) {
                 update((s) => s.copyWith(saveSearchHistory: v));
@@ -194,13 +244,19 @@ class _SettingsBody extends ConsumerWidget {
               title: const Text('Smart recommendations'),
               subtitle: const Text('Uses your library to suggest works'),
               value: settings.smartRecommendations,
-              onChanged: (v) => update((s) => s.copyWith(smartRecommendations: v)),
+              onChanged: (v) =>
+                  update((s) => s.copyWith(smartRecommendations: v)),
             ),
             _TileDivider(),
             ListTile(
-              leading: Icon(Icons.cleaning_services_outlined, color: AppColors.error),
+              leading: Icon(
+                Icons.cleaning_services_outlined,
+                color: AppColors.error,
+              ),
               title: const Text('Clear cached content'),
-              subtitle: Text('Chapter and work cache · limit ${settings.cacheSizeLimit} MB'),
+              subtitle: Text(
+                'Chapter and work cache · limit ${settings.cacheSizeLimit} MB',
+              ),
               onTap: () => _clearCache(context, ref),
             ),
             _TileDivider(),
@@ -220,21 +276,18 @@ class _SettingsBody extends ConsumerWidget {
             SwitchListTile(
               title: const Text('Enable notifications'),
               value: settings.notificationsEnabled,
-              onChanged: (v) => update((s) => s.copyWith(notificationsEnabled: v)),
+              onChanged: (v) =>
+                  update((s) => s.copyWith(notificationsEnabled: v)),
             ),
             if (settings.notificationsEnabled) ...[
               _TileDivider(),
               SwitchListTile(
-                title: const Text('Bookmark updates'),
-                subtitle: const Text('When a bookmarked work gets a new chapter'),
+                title: const Text('Favorite updates'),
+                subtitle: const Text(
+                  'Check local favorites on library refresh',
+                ),
                 value: settings.notifyBookmarks,
                 onChanged: (v) => update((s) => s.copyWith(notifyBookmarks: v)),
-              ),
-              _TileDivider(),
-              SwitchListTile(
-                title: const Text('Subscription updates'),
-                value: settings.notifySubscriptions,
-                onChanged: (v) => update((s) => s.copyWith(notifySubscriptions: v)),
               ),
             ],
           ],
@@ -258,7 +311,9 @@ class _SettingsBody extends ConsumerWidget {
                 min: 0.25,
                 max: 2.0,
                 divisions: 7,
-                onChanged: (v) => update((s) => s.copyWith(ttsSpeed: v)),
+                onChanged: (v) =>
+                    update((s) => s.copyWith(ttsSpeed: v), debounce: true),
+                onChangeEnd: (_) => notifier.flushPendingSave(),
               ),
               _TileDivider(),
               _SliderTile(
@@ -268,7 +323,9 @@ class _SettingsBody extends ConsumerWidget {
                 min: 0.5,
                 max: 2.0,
                 divisions: 15,
-                onChanged: (v) => update((s) => s.copyWith(ttsPitch: v)),
+                onChanged: (v) =>
+                    update((s) => s.copyWith(ttsPitch: v), debounce: true),
+                onChangeEnd: (_) => notifier.flushPendingSave(),
               ),
             ],
           ],
@@ -284,7 +341,8 @@ class _SettingsBody extends ConsumerWidget {
               title: const Text('Translate automatically'),
               subtitle: const Text('Each chapter is translated as you open it'),
               value: settings.translationAutoTranslate,
-              onChanged: (v) => update((s) => s.copyWith(translationAutoTranslate: v)),
+              onChanged: (v) =>
+                  update((s) => s.copyWith(translationAutoTranslate: v)),
             ),
             _TileDivider(),
             ListTile(
@@ -298,7 +356,11 @@ class _SettingsBody extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.language_rounded),
               title: const Text('Default target language'),
-              subtitle: Text(TranslationConstants.labelOf(settings.translationTargetLanguage)),
+              subtitle: Text(
+                TranslationConstants.labelOf(
+                  settings.translationTargetLanguage,
+                ),
+              ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => _pickTargetLanguage(context, ref),
             ),
@@ -306,7 +368,8 @@ class _SettingsBody extends ConsumerWidget {
               _TileDivider(),
               _ApiKeyTile(provider: settings.translationProvider),
             ],
-            if (settings.translationProvider == TranslationProvider.libreTranslate) ...[
+            if (settings.translationProvider ==
+                TranslationProvider.libreTranslate) ...[
               _TileDivider(),
               ListTile(
                 leading: const Icon(Icons.dns_outlined),
@@ -320,9 +383,12 @@ class _SettingsBody extends ConsumerWidget {
               _TileDivider(),
               SwitchListTile(
                 title: const Text('Free plan'),
-                subtitle: const Text('Use the free DeepL endpoint with its monthly limit'),
+                subtitle: const Text(
+                  'Use the free DeepL endpoint with its monthly limit',
+                ),
                 value: settings.translationDeeplFreeTier,
-                onChanged: (v) => update((s) => s.copyWith(translationDeeplFreeTier: v)),
+                onChanged: (v) =>
+                    update((s) => s.copyWith(translationDeeplFreeTier: v)),
               ),
             ],
           ],
@@ -347,7 +413,8 @@ class _SettingsBody extends ConsumerWidget {
       settings.translationProvider.usesApiKey;
 
   Future<void> _pickProvider(BuildContext context, WidgetRef ref) async {
-    final settings = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final settings =
+        ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
     final selected = await AppSheet.show<TranslationProvider>(
       context: context,
       child: _ProviderPickerSheet(selected: settings.translationProvider),
@@ -359,7 +426,8 @@ class _SettingsBody extends ConsumerWidget {
   }
 
   Future<void> _pickTargetLanguage(BuildContext context, WidgetRef ref) async {
-    final settings = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final settings =
+        ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
     await LanguagePickerSheet.show(
       context,
       selected: settings.translationTargetLanguage,
@@ -370,7 +438,8 @@ class _SettingsBody extends ConsumerWidget {
   }
 
   Future<void> _editLibreEndpoint(BuildContext context, WidgetRef ref) async {
-    final settings = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final settings =
+        ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
     final notifier = ref.read(settingsProvider.notifier);
     final endpoint = await promptForText(
       context,
@@ -384,8 +453,9 @@ class _SettingsBody extends ConsumerWidget {
     final trimmed = endpoint.trim();
     notifier.updateSettings(
       settings.copyWith(
-        translationLibreEndpoint:
-            trimmed.isEmpty ? TranslationConfig.defaultLibreEndpoint : trimmed,
+        translationLibreEndpoint: trimmed.isEmpty
+            ? TranslationConfig.defaultLibreEndpoint
+            : trimmed,
       ),
     );
   }
@@ -394,16 +464,19 @@ class _SettingsBody extends ConsumerWidget {
     final confirmed = await confirmDestructiveAction(
       context,
       title: 'Clear cached content?',
-      message: 'Cached works and chapters will be downloaded again when needed. '
+      message:
+          'Cached works and chapters will be downloaded again when needed. '
           'Your library, history and downloads are kept.',
       confirmLabel: 'Clear cache',
     );
     if (!confirmed || !context.mounted) return;
 
+    ref.read(translationRepositoryProvider).clearCache();
     await ref.read(databaseProvider).clearCache();
     if (!context.mounted) return;
 
     ref
+      ..invalidate(chapterTranslationProvider)
       ..invalidate(downloadsProvider)
       ..invalidate(workDetailsProvider)
       ..invalidate(readingHistoryProvider);
@@ -424,7 +497,8 @@ class _SettingsBody extends ConsumerWidget {
     final confirmed = await confirmDestructiveAction(
       context,
       title: 'Reset all settings?',
-      message: 'Every preference returns to its default value. Your library, history and '
+      message:
+          'Every preference returns to its default value. Your library, history and '
           'downloads are not affected.',
       confirmLabel: 'Reset',
     );
@@ -435,7 +509,8 @@ class _SettingsBody extends ConsumerWidget {
 
     // El tema vive además en el provider, para que no dependa de una lectura
     // asíncrona de Hive: se sincroniza con el valor por defecto.
-    final defaults = ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
+    final defaults =
+        ref.read(settingsProvider).valueOrNull ?? const SettingsEntity();
     ref.read(themeModeProvider.notifier).setThemeMode(defaults.themeMode);
 
     // Las traducciones en memoria se quedan con la clave y el proveedor
@@ -490,7 +565,10 @@ class _ProviderPickerSheet extends StatelessWidget {
                         Flexible(child: Text(provider.label)),
                         const SizedBox(width: UiConstants.spaceSm),
                         if (provider.requiresApiKey)
-                          const _ProviderBadge(label: 'API key', isWarning: true)
+                          const _ProviderBadge(
+                            label: 'API key',
+                            isWarning: true,
+                          )
                         else if (provider.usesApiKey)
                           const _ProviderBadge(label: 'Key optional')
                         else
@@ -600,9 +678,7 @@ class _ApiKeyTileState extends ConsumerState<_ApiKeyTile> {
     ref.invalidate(translationApiKeyProvider);
     ref.invalidate(chapterTranslationProvider);
     setState(() => _key = trimmed.isEmpty ? null : trimmed);
-    context.showSnackBar(
-      trimmed.isEmpty ? 'API key removed' : 'API key saved',
-    );
+    context.showSnackBar(trimmed.isEmpty ? 'API key removed' : 'API key saved');
   }
 
   @override
@@ -615,8 +691,8 @@ class _ApiKeyTileState extends ConsumerState<_ApiKeyTile> {
         hasKey
             ? 'Saved in the secure storage of this device'
             : widget.provider.requiresApiKey
-                ? 'Required by this provider'
-                : 'Optional, and only some servers ask for it',
+            ? 'Required by this provider'
+            : 'Optional, and only some servers ask for it',
       ),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: _edit,
@@ -702,7 +778,11 @@ class _SettingsGroup extends StatelessWidget {
 class _TileDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return const Divider(height: 1, indent: UiConstants.cardPadding, endIndent: UiConstants.cardPadding);
+    return const Divider(
+      height: 1,
+      indent: UiConstants.cardPadding,
+      endIndent: UiConstants.cardPadding,
+    );
   }
 }
 
@@ -717,6 +797,7 @@ class _SliderTile extends StatelessWidget {
     required this.max,
     required this.divisions,
     required this.onChanged,
+    this.onChangeEnd,
   });
 
   final String title;
@@ -726,6 +807,7 @@ class _SliderTile extends StatelessWidget {
   final double max;
   final int divisions;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -741,11 +823,14 @@ class _SliderTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text(title, style: context.theme.textTheme.titleSmall)),
+              Expanded(
+                child: Text(title, style: context.theme.textTheme.titleSmall),
+              ),
               Text(
                 valueLabel,
-                style: context.theme.textTheme.labelMedium
-                    ?.copyWith(color: context.colorScheme.onSurfaceVariant),
+                style: context.theme.textTheme.labelMedium?.copyWith(
+                  color: context.colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),
@@ -756,6 +841,7 @@ class _SliderTile extends StatelessWidget {
             divisions: divisions,
             label: valueLabel,
             onChanged: onChanged,
+            onChangeEnd: onChangeEnd,
           ),
         ],
       ),

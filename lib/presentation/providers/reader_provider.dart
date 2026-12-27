@@ -54,13 +54,16 @@ class ReaderState {
   ///
   /// AO3 no siempre las trae; cuando faltan se cuentan sobre el texto real que
   /// se ha descargado, en lugar de inventar una cifra fija.
+  static final _wordCounts = Expando<int>();
+  static final _word = RegExp(r'\S+');
+
   int get currentWordCount {
     final entity = currentEntity;
     if (entity == null) return 0;
     if (entity.words > 0) return entity.words;
     final text = entity.text;
     if (text == null || text.isEmpty) return 0;
-    return text.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
+    return _wordCounts[entity] ??= _word.allMatches(text).length;
   }
 
   /// Título del capítulo, con reserva al número si AO3 no lo trae.
@@ -102,12 +105,15 @@ class ReaderState {
   );
 }
 
-final readerProvider =
-    StateNotifierProvider.family<ReaderNotifier, ReaderState, int>((
-      ref,
-      workId,
-    ) {
-      return ReaderNotifier(ref, workId);
+final readerProvider = StateNotifierProvider.autoDispose
+    .family<ReaderNotifier, ReaderState, int>((ref, workId) {
+      final reader = ReaderNotifier(ref, workId);
+      ref.onCancel(() {
+        // Mantener el provider vivo sólo hasta volcar la última posición.
+        final link = ref.keepAlive();
+        unawaited(reader.closeSession().whenComplete(link.close));
+      });
+      return reader;
     });
 
 class ReaderNotifier extends StateNotifier<ReaderState> {
@@ -167,20 +173,28 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
   }
 
   Future<void> loadChapter(int chapterNumber) async {
-    // Capítulo ya descargado (p. ej. por prefetch): cambio instantáneo
-    // sin re-descargar.
-    if (_getCached(chapterNumber) == null) {
-      state = state.copyWith(
-        isLoading: true,
-        currentChapter: chapterNumber,
-        clearError: true,
-      );
+    _prefetchTimer?.cancel();
+    if (state.currentChapter != chapterNumber) {
+      unawaited(flushProgress());
+      _reachedChapterEnd = false;
+    }
+    final cached = _getCached(chapterNumber) != null;
+    final saved = state.savedProgress;
+    state = state.copyWith(
+      isLoading: !cached,
+      currentChapter: chapterNumber,
+      scrollPosition: saved?.chapterNumber == chapterNumber
+          ? saved!.scrollPosition
+          : 0,
+      clearError: true,
+    );
+    if (!cached) {
       Dbg.log('TRACE rp: loadChapter($chapterNumber) start');
       final result = await _fetchChapter(chapterNumber);
       Dbg.log(
         'TRACE rp: loadChapter($chapterNumber) done success=${result is Success<ChapterEntity>}',
       );
-      if (!mounted) return;
+      if (!mounted || state.currentChapter != chapterNumber) return;
       if (result is Success<ChapterEntity>) {
         final chapter = result.data;
         final chapters = List<AsyncValue<ChapterEntity>>.from(state.chapters);
@@ -200,7 +214,14 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
         final total = chapter.totalChapters;
         state = state.copyWith(
           isLoading: false,
-          chapters: chapters,
+          chapters: chapters
+              .where(
+                (c) =>
+                    ((c.valueOrNull?.number ?? 0) - state.currentChapter)
+                        .abs() <=
+                    3,
+              )
+              .toList(),
           totalChapters: total != null && total > state.totalChapters
               ? total
               : null,
@@ -218,42 +239,27 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
       }
     }
 
-    if (!mounted) return;
-    if (state.currentChapter != chapterNumber) {
-      // Al cambiar de capítulo se vuelca el progreso del anterior: si no, se
-      // perdería al escribir el nuevo.
-      await flushProgress();
-      _reachedChapterEnd = false;
-      _pendingOffset = null;
-    }
-    state = state.copyWith(
-      isLoading: false,
-      currentChapter: chapterNumber,
-      clearError: true,
-    );
-    // La posición guardada sólo corresponde al capítulo ya cambiado: se lee
-    // después de mover el estado para no restaurar la del capítulo anterior.
-    state = state.copyWith(scrollPosition: positionToRestore ?? 0);
     unawaited(_resolveTotalChapters());
     _schedulePrefetch(chapterNumber + 1);
   }
 
-  /// Programa la descarga en segundo plano del siguiente capítulo para que el
-  /// cambio sea instantáneo. Solo UN capítulo adelante: descargar toda la obra
-  /// adelantada generaría decenas de requests y AO3 limita la tasa de peticiones.
+  int prefetchCount = 1;
   void _schedulePrefetch(int chapterNumber) {
     _prefetchTimer?.cancel();
-    if (chapterNumber <= 0) return;
-    final total = state.totalChapters;
-    if (total > 0 && chapterNumber > total) return;
-    if (_getCached(chapterNumber) != null ||
-        _inFlight.containsKey(chapterNumber)) {
-      return;
+    final count = prefetchCount;
+    final limit = state.currentChapter + count.clamp(0, 3);
+    while (chapterNumber <= limit && _getCached(chapterNumber) != null) {
+      chapterNumber++;
     }
-    // Pequeño delay para priorizar cualquier acción inmediata del usuario
-    // (sobre todo si la descarga entra en la cola serializada del WebView).
-    _prefetchTimer = Timer(const Duration(milliseconds: 1500), () {
-      unawaited(_prefetchChapter(chapterNumber));
+    if (chapterNumber > limit || chapterNumber > state.totalChapters) return;
+    final original = state.currentChapter;
+    _prefetchTimer = Timer(const Duration(milliseconds: 1500), () async {
+      await _prefetchChapter(chapterNumber);
+      if (mounted &&
+          state.currentChapter == original &&
+          _getCached(chapterNumber) != null) {
+        _schedulePrefetch(chapterNumber + 1);
+      }
     });
   }
 
@@ -280,7 +286,13 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
       // capítulo visible); se adopta el total si el capítulo lo trae.
       final total = chapter.totalChapters;
       state = state.copyWith(
-        chapters: chapters,
+        chapters: chapters
+            .where(
+              (c) =>
+                  ((c.valueOrNull?.number ?? 0) - state.currentChapter).abs() <=
+                  3,
+            )
+            .toList(),
         totalChapters: total != null && total > state.totalChapters
             ? total
             : null,
@@ -321,7 +333,9 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
         .getReadingProgress(state.workId);
     if (!mounted) return;
     final entry = result.when((progress) => progress, (error) => null);
-    state = state.copyWith(savedProgress: entry);
+    state = state.copyWith(savedProgress: entry, workTitle: entry?.workTitle);
+    // El guardado local nunca debe esperar una petición de red.
+    unawaited(_resolveWorkTitle());
   }
 
   /// Registra la posición de scroll sin escribir en disco en cada pixel.
@@ -331,30 +345,38 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
   /// al salir del lector.
   void reportScrollPosition(double offset) {
     _pendingOffset = offset;
-    _progressWriteTimer?.cancel();
-    _progressWriteTimer = Timer(_progressWriteDelay, flushProgress);
+    _progressWriteTimer ??= Timer(_progressWriteDelay, flushProgress);
   }
 
-  /// Escribe el progreso pendiente ahora mismo.
+  Future<Result<void>>? _lastWrite;
+
   Future<void> flushProgress({bool completed = false}) async {
     final offset = _pendingOffset;
     if (offset == null && !completed) return;
     _progressWriteTimer?.cancel();
     _progressWriteTimer = null;
     _pendingOffset = null;
-
-    final isLastChapter =
-        state.totalChapters > 0 && state.currentChapter >= state.totalChapters;
-    await _writeProgress(
-      offset: offset ?? state.scrollPosition,
-      // "Terminada" sólo si el usuario llegó al final del último capítulo.
+    final entry = ReadingHistoryEntity(
+      id: historyIdFor(state.workId, state.currentChapter),
+      workId: state.workId,
+      workTitle: state.workTitle,
+      chapterNumber: state.currentChapter,
+      scrollPosition: offset ?? state.scrollPosition,
+      lastReadAt: DateTime.now(),
       completed:
-          completed || (isLastChapter && offset != null && _reachedChapterEnd),
+          completed ||
+          (_reachedChapterEnd &&
+              state.totalChapters > 0 &&
+              state.currentChapter >= state.totalChapters),
     );
+    _lastWrite = _ref
+        .read(historyRepositoryProvider)
+        .saveReadingProgress(entry);
+    await _lastWrite;
   }
 
-  /// Guarda la posición actual y marca la obra como terminada.
   Future<void> markChapterFinished() async {
+    if (_reachedChapterEnd) return;
     _reachedChapterEnd = true;
     await flushProgress(
       completed:
@@ -363,42 +385,28 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
     );
   }
 
-  Future<void> _writeProgress({
-    required double offset,
-    required bool completed,
-  }) async {
-    final title = await _resolveWorkTitle();
+  Future<void> closeSession() async {
+    _prefetchTimer?.cancel();
+    await flushProgress();
+    if (_lastWrite == null) return;
+    await _lastWrite;
     if (!mounted) return;
-
-    final result = await _ref
-        .read(historyRepositoryProvider)
-        .saveReadingProgress(
-          ReadingHistoryEntity(
-            id: historyIdFor(state.workId, state.currentChapter),
-            workId: state.workId,
-            workTitle: title,
-            chapterNumber: state.currentChapter,
-            scrollPosition: offset,
-            lastReadAt: DateTime.now(),
-            completed: completed,
-          ),
-        );
-    if (result is Failure<void>) return;
-
     _ref
       ..invalidate(readingHistoryProvider)
-      ..invalidate(continueReadingProvider);
+      ..invalidate(continueReadingProvider)
+      ..invalidate(readingProgressProvider(state.workId));
   }
 
-  /// Título de la obra, cacheado: se pide una vez y se reutiliza para todas
-  /// las escrituras de progreso.
-  Future<String?> _resolveWorkTitle() async {
-    final cached = state.workTitle;
-    if (cached != null) return cached;
-    final result = await _ref.read(workDetailsProvider(state.workId).future);
-    final title = result.title;
-    if (mounted && title != null) state = state.copyWith(workTitle: title);
-    return title;
+  Future<void> _resolveWorkTitle() async {
+    if (state.workTitle != null) return;
+    try {
+      final work = await _ref.read(workDetailsProvider(state.workId).future);
+      if (mounted && work.title != null) {
+        state = state.copyWith(workTitle: work.title);
+      }
+    } catch (_) {
+      // Sin conexión se guarda igualmente el progreso por id.
+    }
   }
 
   /// Posición guardada para el capítulo que se está abriendo, si la hay.
@@ -414,46 +422,6 @@ class ReaderNotifier extends StateNotifier<ReaderState> {
   void dispose() {
     _prefetchTimer?.cancel();
     _progressWriteTimer?.cancel();
-
-    // Última escritura al salir: si no, se perderían los últimos segundos de
-    // lectura que aún estaban en el temporizador.
-    //
-    // NO se delega en `flushProgress()`: aquél espera a `_resolveWorkTitle()` y
-    // sólo entonces comprueba `mounted`, que para entonces ya es `false`
-    // (`super.dispose()` corre de inmediato), así que la escritura se perdería
-    // siempre. Aquí se captura el estado antes de destruir el provider y se
-    // escribe directamente contra el repositorio.
-    final offset = _pendingOffset ?? state.scrollPosition;
-    final workId = state.workId;
-    final chapter = state.currentChapter;
-    final isLastChapter = state.totalChapters > 0 && chapter >= state.totalChapters;
-    final completed = isLastChapter && _reachedChapterEnd;
-    final title = state.workTitle;
-    // Sin desplazamiento ni final de capítulo no hay nada que guardar: abrir y
-    // cerrar un capítulo sin leer no debe dejar una entrada de historial.
-    final hadProgressToSave =
-        _pendingOffset != null || offset > 0 || completed;
-
-    _pendingOffset = null;
-    _progressWriteTimer = null;
-
-    if (hadProgressToSave) {
-      unawaited(
-        _ref
-            .read(historyRepositoryProvider)
-            .saveReadingProgress(
-              ReadingHistoryEntity(
-                id: historyIdFor(workId, chapter),
-                workId: workId,
-                workTitle: title,
-                chapterNumber: chapter,
-                scrollPosition: offset,
-                lastReadAt: DateTime.now(),
-                completed: completed,
-              ),
-            ),
-      );
-    }
 
     super.dispose();
   }

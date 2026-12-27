@@ -39,18 +39,23 @@ class HtmlTranslationBatch {
   /// Texto que se manda al proveedor.
   String get payload => items.length == 1
       ? items.first.text
-      : items.asMap().entries
-          .map((entry) => '[${entry.key + 1}] ${entry.value.text}')
-          .join('\n');
+      : items
+            .asMap()
+            .entries
+            .map((entry) => '[${entry.key + 1}] ${entry.value.text}')
+            .join('\n');
 
   /// Reparte lo que respondió el proveedor entre los trozos de este lote.
   ///
   /// Devuelve siempre un elemento por trozo del lote, con el texto original si
   /// la respuesta no se pudo interpretar, para que quien llama pueda aplicarla
   /// sin desalinear el resto del capítulo.
-  List<String> read(String response) {
+  List<String> read(String response, {bool strict = false}) {
     if (items.length == 1) {
       final text = response.trim();
+      if (strict && text.isEmpty) {
+        throw const FormatException('Empty translation');
+      }
       return [text.isEmpty ? items.first.text : text];
     }
 
@@ -62,6 +67,9 @@ class HtmlTranslationBatch {
       final index = int.tryParse(match.group(1) ?? '');
       if (index == null || index < 1 || index > items.length) continue;
       byIndex[index] = match.group(2) ?? '';
+    }
+    if (strict && byIndex.values.any((v) => v.trim().isEmpty)) {
+      throw const FormatException('Empty translation fragment');
     }
     if (byIndex.length == items.length) {
       return [for (var i = 1; i <= items.length; i++) byIndex[i] ?? ''];
@@ -78,13 +86,15 @@ class HtmlTranslationBatch {
       return [for (var i = 0; i < items.length; i++) lines[i].trim()];
     }
 
+    if (strict) throw const FormatException('Incomplete translation');
     // Forma irreconocible: se conserva el original de este lote en vez de
     // escribir texto arbitrario dentro del capítulo.
     return [for (final item in items) item.text];
   }
 
-  static final RegExp _lineMarker =
-      RegExp(r'^\s*\[?(\d{1,3})\]?[\.\):]?\s*(.*)$');
+  static final RegExp _lineMarker = RegExp(
+    r'^\s*\[?(\d{1,3})\]?[\.\):]?\s*(.*)$',
+  );
 }
 
 /// Traducción de HTML conservando el marcado original.
@@ -154,27 +164,29 @@ class TranslatableHtml {
         final text = pieces[node][piece];
         final cost = _costOf(text, position: current.length + 1);
         if (current.isNotEmpty && currentBytes + cost > budget) {
-          batches.add(HtmlTranslationBatch(
-            items: List.of(current),
-            startIndex: index - current.length,
-          ));
+          batches.add(
+            HtmlTranslationBatch(
+              items: List.of(current),
+              startIndex: index - current.length,
+            ),
+          );
           current = <HtmlTranslationItem>[];
           currentBytes = 0;
         }
-        current.add(HtmlTranslationItem(
-          nodeIndex: node,
-          pieceIndex: piece,
-          text: text,
-        ));
+        current.add(
+          HtmlTranslationItem(nodeIndex: node, pieceIndex: piece, text: text),
+        );
         currentBytes += cost;
         index++;
       }
     }
     if (current.isNotEmpty) {
-      batches.add(HtmlTranslationBatch(
-        items: List.of(current),
-        startIndex: index - current.length,
-      ));
+      batches.add(
+        HtmlTranslationBatch(
+          items: List.of(current),
+          startIndex: index - current.length,
+        ),
+      );
     }
 
     _batches = batches;
@@ -209,14 +221,17 @@ class TranslatableHtml {
 
   /// Bytes que ocupa un trozo en la petición, contando su numeración.
   static int _costOf(String text, {required int position}) =>
-      utf8.encode(text).length + (position > 1 ? position.toString().length + 4 : 0);
+      utf8.encode(text).length +
+      (position > 1 ? position.toString().length + 4 : 0);
 
   /// Reconstruye el patrón de espacios del original alrededor de [translated].
   static String _withWhitespaceLike(String original, String translated) {
     final trimmed = original.trim();
     if (trimmed.isEmpty) return original;
     final leading = original.substring(0, original.indexOf(trimmed));
-    final trailing = original.substring(original.lastIndexOf(trimmed) + trimmed.length);
+    final trailing = original.substring(
+      original.lastIndexOf(trimmed) + trimmed.length,
+    );
     return '$leading$translated$trailing';
   }
 
@@ -261,7 +276,8 @@ class TranslatableHtml {
     final sentences = _splitAfterSentences(text);
     if (sentences.length > 1) {
       return [
-        for (final sentence in sentences) ...splitToFit(sentence, maxBytes: budget),
+        for (final sentence in sentences)
+          ...splitToFit(sentence, maxBytes: budget),
       ];
     }
 

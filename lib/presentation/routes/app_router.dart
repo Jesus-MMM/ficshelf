@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/extensions/context_extensions.dart';
 import '../pages/splash/splash_page.dart';
@@ -18,14 +17,11 @@ import '../pages/splash/cloudflare_gate.dart';
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'root',
 );
-final GlobalKey<NavigatorState> _shellNavigatorKey = GlobalKey<NavigatorState>(
-  debugLabel: 'shell',
-);
 
 /// Rutas de la app.
 ///
 /// Estructura: cinco pestañas (Inicio, Buscar, Biblioteca, Historial,
-/// Ajustes) dentro de un [ShellRoute] con barra inferior, y páginas de detalle
+/// Ajustes) dentro de un [StatefulShellRoute] con barra inferior, y páginas de detalle
 /// (obra, lector, descargas, perfil) en el navegador raíz: se abren encima de
 /// todo y se cierran volviendo atrás, como en cualquier app de lectura.
 final appRouter = GoRouter(
@@ -39,28 +35,24 @@ final appRouter = GoRouter(
       builder: (context, state) => const CloudflareGatePage(),
     ),
 
-    ShellRoute(
-      navigatorKey: _shellNavigatorKey,
-      builder: (context, state, child) =>
-          HomeShell(location: state.uri.path, child: child),
-      routes: [
-        GoRoute(path: '/home', builder: (context, state) => const HomePage()),
-        GoRoute(
-          path: '/search',
-          builder: (context, state) => const SearchPage(),
-        ),
-        GoRoute(
-          path: '/library',
-          builder: (context, state) => const LibraryPage(),
-        ),
-        GoRoute(
-          path: '/history',
-          builder: (context, state) => const HistoryPage(),
-        ),
-        GoRoute(
-          path: '/settings',
-          builder: (context, state) => const SettingsPage(),
-        ),
+    StatefulShellRoute.indexedStack(
+      builder: (context, state, shell) => HomeShell(shell: shell),
+      branches: [
+        for (final tab in AppTab.values)
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: tab.path,
+                builder: (_, _) => switch (tab) {
+                  AppTab.home => const HomePage(),
+                  AppTab.search => const SearchPage(),
+                  AppTab.library => const LibraryPage(),
+                  AppTab.history => const HistoryPage(),
+                  AppTab.settings => const SettingsPage(),
+                },
+              ),
+            ],
+          ),
       ],
     ),
 
@@ -79,7 +71,11 @@ final appRouter = GoRouter(
       pageBuilder: (context, state) => _fadePage(
         state: state,
         child: ReaderPage(
+          edition: state.uri.queryParameters['edition'],
           workId: _parseWorkId(state),
+          initialOffset: double.tryParse(
+            state.uri.queryParameters['offset'] ?? '',
+          ),
           initialChapter:
               int.tryParse(state.pathParameters['chapter'] ?? '') ?? 1,
         ),
@@ -114,10 +110,7 @@ CustomTransitionPage<void> _slideUpPage({
     transitionDuration: const Duration(milliseconds: 280),
     reverseTransitionDuration: const Duration(milliseconds: 220),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
+      final curved = animation.drive(CurveTween(curve: Curves.easeOutCubic));
       return FadeTransition(
         opacity: curved,
         child: SlideTransition(
@@ -167,23 +160,15 @@ enum AppTab {
   final String label;
 }
 
-/// Contenedor de las pestañas.
-///
-/// Recibe la ruta actual desde el router en lugar de leer
-/// `GoRouterState.of(context)`: así el resaltado es correcto también cuando la
-/// navegación ocurre desde una página a pantalla completa.
-class HomeShell extends ConsumerWidget {
-  const HomeShell({super.key, required this.child, required this.location});
-
-  final Widget child;
-  final String location;
+/// Cada pestaña se monta al visitarla y conserva su posición y sus campos.
+class HomeShell extends StatelessWidget {
+  const HomeShell({super.key, required this.shell});
+  final StatefulNavigationShell shell;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selectedIndex = _selectedIndex;
-
+  Widget build(BuildContext context) {
     return Scaffold(
-      body: child,
+      body: shell,
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
           border: Border(
@@ -191,9 +176,12 @@ class HomeShell extends ConsumerWidget {
           ),
         ),
         child: NavigationBar(
-          selectedIndex: selectedIndex,
-          onDestinationSelected: (index) =>
-              context.go(AppTab.values[index].path),
+          selectedIndex: shell.currentIndex,
+          onDestinationSelected: (index) {
+            if (index == shell.currentIndex) return;
+            FocusScope.of(context).unfocus();
+            shell.goBranch(index);
+          },
           destinations: [
             for (final tab in AppTab.values)
               NavigationDestination(
@@ -206,12 +194,5 @@ class HomeShell extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  int get _selectedIndex {
-    for (var i = 0; i < AppTab.values.length; i++) {
-      if (location.startsWith(AppTab.values[i].path)) return i;
-    }
-    return 0;
   }
 }

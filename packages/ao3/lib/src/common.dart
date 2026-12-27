@@ -1,4 +1,4 @@
-import 'package:ao3/ao3.dart';
+import 'package:ao3_client/ao3.dart';
 import 'package:intl/intl.dart';
 // import 'series.dart';
 

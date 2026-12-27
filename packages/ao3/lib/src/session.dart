@@ -1,4 +1,4 @@
-import 'package:ao3/ao3.dart';
+import 'package:ao3_client/ao3.dart';
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' show parse;
 import 'package:dio/dio.dart';

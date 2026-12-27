@@ -2,7 +2,7 @@ import '../../core/errors/result.dart';
 import '../entities/download_entity.dart';
 
 abstract class DownloadRepository {
-  Future<Result<void>> downloadWork(int workId);
+  Future<Result<void>> downloadWork(int workId, {String? targetLanguage});
   Future<Result<void>> downloadChapter(int workId, int chapterNumber);
   Future<Result<List<DownloadEntity>>> getDownloads();
   Future<Result<DownloadEntity?>> getDownloadStatus(int workId);

@@ -1,3 +1,6 @@
+import 'package:open_file/open_file.dart';
+import '../../../core/constants/translation_constants.dart';
+import '../../providers/history_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -148,7 +151,23 @@ class _DownloadTile extends ConsumerWidget {
         // Sólo las descargas terminadas llevan a la obra: durante la descarga
         // la ficha todavía no tiene sentido.
         onTap: status == DownloadStatusEntity.completed
-            ? () => context.push('/work/${download.workId}')
+            ? () async {
+                if (download.filePath != null) {
+                  final opened = await OpenFile.open(download.filePath!);
+                  if (context.mounted && opened.type != ResultType.done) {
+                    context.showSnackBar(opened.message);
+                  }
+                  return;
+                }
+                final progress = await ref.read(
+                  readingProgressProvider(download.workId).future,
+                );
+                if (context.mounted) {
+                  context.push(
+                    '/reader/${download.workId}/${(progress?.chapterNumber ?? 1).clamp(1, download.totalChapters)}?edition=${download.targetLanguage ?? 'original'}',
+                  );
+                }
+              }
             : null,
         child: Padding(
           padding: const EdgeInsets.all(UiConstants.cardPadding),
@@ -188,6 +207,14 @@ class _DownloadTile extends ConsumerWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
+                          download.targetLanguage == null
+                              ? 'Original'
+                              : 'Translated · ${TranslationConstants.shortLabelOf(download.targetLanguage!)}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                        Text(
                           _subtitle(download),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
@@ -225,7 +252,9 @@ class _DownloadTile extends ConsumerWidget {
       DownloadStatusEntity.completed =>
         '${download.downloadedChapters} chapters · added ${TextUtils.timeAgo(download.createdAt)}',
       DownloadStatusEntity.failed =>
-        'Download failed. Check your connection and retry.',
+        download.targetLanguage == null
+            ? 'Check Wi-Fi and retry. Saved chapters will be reused.'
+            : 'Check Wi-Fi, translation settings and provider limits, then retry.',
       DownloadStatusEntity.paused =>
         'Paused at chapter ${download.downloadedChapters} of ${download.totalChapters}',
       DownloadStatusEntity.downloading =>
@@ -253,7 +282,7 @@ class _ActionMenu extends ConsumerWidget {
           onPressed: () => _run(
             context,
             ref,
-            () => repository.downloadWork(download.workId),
+            () => repository.resumeDownload(download.id),
             'Retrying download',
           ),
         ),

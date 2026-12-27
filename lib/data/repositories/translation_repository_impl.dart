@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import '../database/app_database.dart';
 import 'dart:collection';
 
 import '../../core/errors/exceptions.dart';
@@ -6,16 +9,9 @@ import '../../domain/entities/translation_entity.dart';
 import '../../domain/repositories/translation_repository.dart';
 import '../datasources/remote/translation_remote_datasource.dart';
 
-/// Traducción de capítulos con caché en memoria.
-///
-/// Un capítulo traducido se guarda mientras se lee la obra y se reutiliza al
-/// volver atrás o al cambiar de capítulo. No se persiste en disco a propósito:
-/// el resultado depende del proveedor y de su versión del modelo, y una
-/// traducción vieja cacheada durante semanas engaña más que ayuda. El coste es
-/// bajo porque bajar el capítulo otra vez también lo es.
 class TranslationRepositoryImpl implements TranslationRepository {
-  TranslationRepositoryImpl({required this.remoteDataSource});
-
+  TranslationRepositoryImpl({required this.remoteDataSource, this.database});
+  final AppDatabase? database;
   final TranslationRemoteDataSource remoteDataSource;
 
   /// Capítulos traducidos que se recuerdan. Suficiente para el historial
@@ -27,24 +23,46 @@ class TranslationRepositoryImpl implements TranslationRepository {
   @override
   Future<Result<TranslatedChapter>> translateChapter({
     required int chapterNumber,
+    bool refresh = false,
     required String html,
     required TranslationConfig config,
   }) async {
     // El contenido entra en la clave: si el capítulo se vuelve a descargar con
     // texto distinto (AO3 lo edita), no se sirve la traducción anterior.
-    final key = '${config.identity}|ch$chapterNumber|${html.hashCode}';
+    final key =
+        'tr:${sha256.convert(utf8.encode('${config.identity}|${config.libreEndpoint}|$chapterNumber|$html'))}';
     final cached = _cache.remove(key);
-    if (cached != null) {
+    if (cached != null && !refresh) {
       _cache[key] = cached;
       return Success(cached);
     }
 
     try {
+      final db = database;
+      final stored = refresh ? null : await db?.translations.get(key);
+      if (stored != null) {
+        final chapter = TranslatedChapter(
+          chapterNumber: chapterNumber,
+          html: stored['html'] as String,
+          sourceLanguage: stored['source'] as String,
+          targetLanguage: config.targetLanguage,
+          provider: config.provider,
+        );
+        _remember(key, chapter);
+        return Success(chapter);
+      }
       final translated = await remoteDataSource.translateChapter(
         chapterNumber: chapterNumber,
         html: html,
         config: config,
       );
+      if (db != null) {
+        await db.translations.put(key, {
+          'html': translated.html,
+          'source': translated.sourceLanguage,
+        });
+        await db.recordSize(key, translated.html.length * 2);
+      }
       _remember(key, translated);
       return Success(translated);
     } on AppException catch (error) {

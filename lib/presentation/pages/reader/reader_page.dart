@@ -1,5 +1,10 @@
+import '../../providers/download_provider.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import '../../../domain/entities/bookmark_entity.dart';
+import '../../providers/library_provider.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -39,9 +44,13 @@ class ReaderPage extends ConsumerStatefulWidget {
     super.key,
     required this.workId,
     required this.initialChapter,
+    this.initialOffset,
+    this.edition,
   });
 
   final int workId;
+  final String? edition;
+  final double? initialOffset;
   final int initialChapter;
 
   @override
@@ -49,27 +58,209 @@ class ReaderPage extends ConsumerStatefulWidget {
 }
 
 class _ReaderPageState extends ConsumerState<ReaderPage> {
-  final ScrollController _scrollCtrl = ScrollController();
+  late String? _edition = widget.edition;
+  final ScrollController _scrollCtrl = ScrollController(
+    keepScrollOffset: false,
+  );
+  final _progress = ValueNotifier<double>(0);
+  Timer? _scrollTimer;
+  Timer? _advance;
+  FlutterTts? _speech;
+  int _speechRun = 0;
+  bool _speaking = false;
+  bool _touching = false;
+  late final AppLifecycleListener _lifecycle;
+
+  Future<void> _wake(bool enabled) async {
+    try {
+      await const MethodChannel(
+        'ficshelf/reader',
+      ).invokeMethod<void>('keepScreenOn', enabled);
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  void _configure(SettingsEntity settings) {
+    ref.read(readerProvider(widget.workId).notifier).prefetchCount =
+        settings.prefetchCount;
+    _wake(settings.readerKeepScreenOn);
+    _scrollTimer?.cancel();
+    if (!settings.readerAutoScroll) return;
+    _scrollTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
+      if (!_scrollCtrl.hasClients ||
+          _touching ||
+          _chromeVisible.value ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final pos = _scrollCtrl.position;
+      if (!pos.isScrollingNotifier.value && pos.extentAfter > 0) {
+        _scrollCtrl.jumpTo(
+          (pos.pixels + settings.readerAutoScrollSpeed * 1.98).clamp(
+            0.0,
+            pos.maxScrollExtent,
+          ),
+        );
+      }
+    });
+  }
+
+  void _stopSpeech() {
+    _speechRun++;
+    _speech?.stop();
+    _speaking = false;
+  }
+
+  Future<void> _speak(String html, SettingsEntity settings) async {
+    if (_speaking) {
+      setState(_stopSpeech);
+      return;
+    }
+    final run = ++_speechRun;
+    final speech = _speech ??= FlutterTts();
+    setState(() => _speaking = true);
+    try {
+      await speech.awaitSpeakCompletion(true);
+      await speech.setSpeechRate(settings.ttsSpeed * .5);
+      await speech.setPitch(settings.ttsPitch);
+      final text = TextUtils.stripHtml(html);
+      for (final chunk in RegExp(
+        r'.{1,3000}(?:\s|$)|.{1,3000}',
+        dotAll: true,
+        unicode: true,
+      ).allMatches(text)) {
+        if (!mounted || run != _speechRun) return;
+        if (await speech.speak(chunk[0]!) != 1) break;
+      }
+    } catch (_) {
+      if (mounted) context.showSnackBar('Speech unavailable on this device');
+    } finally {
+      if (mounted && run == _speechRun) setState(() => _speaking = false);
+    }
+  }
+
+  Future<void> _bookmark(ReaderState state) async {
+    if (!_scrollCtrl.hasClients) return;
+    final offset = _scrollCtrl.offset.round();
+    final result = await ref
+        .read(libraryRepositoryProvider)
+        .addBookmark(
+          BookmarkEntity(
+            id: 'position:${widget.workId}:${state.currentChapter}:$offset',
+            workId: widget.workId,
+            workTitle: state.workTitle ?? 'Work ${widget.workId}',
+            createdAt: DateTime.now(),
+            tags: [
+              'Chapter ${state.currentChapter}',
+              '${(_progress.value * 100).round()}%',
+            ],
+          ),
+        );
+    if (!mounted) return;
+    ref.invalidate(bookmarksProvider);
+    context.showSnackBar(
+      result.when(
+        (_) => 'Position saved in Library',
+        (_) => 'Could not save position',
+      ),
+    );
+  }
 
   /// Controles visibles: se ocultan solos tras unos segundos de lectura.
-  bool _showChrome = true;
+  ///
+  /// Vive en un [ValueNotifier] propio para que alternar los controles no
+  /// reconstruya el texto del capítulo (que es lo caro de construir).
+  final ValueNotifier<bool> _chromeVisible = ValueNotifier<bool>(true);
   Timer? _hideChromeTimer;
 
   /// Capítulo para el que ya se restauró la posición, para no saltar dos veces.
   int? _restoredForChapter;
 
+  /// Último `Html` construido y la firma de los ajustes con la que se creó.
+  /// Reutilizar el widget evita reconstruir los `InlineSpan` del capítulo.
+  _HtmlCacheKey? _htmlCacheKey;
+  Html? _cachedHtml;
+
   @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    _lifecycle = AppLifecycleListener(
+      onPause: () {
+        _wake(false);
+        _stopSpeech();
+      },
+      onResume: () {
+        setState(() {});
+        _configure(
+          ref.read(settingsProvider).valueOrNull ?? const SettingsEntity(),
+        );
+      },
+    );
+    _configure(
+      ref.read(settingsProvider).valueOrNull ?? const SettingsEntity(),
+    );
+
+    // Un cambio de idioma o de proveedor llega por los ajustes, sin pasar por
+    // el lector: se escucha aquí para volver a pedir la traducción al momento.
+    ref.listenManual<AsyncValue<SettingsEntity>>(settingsProvider, (
+      previous,
+      next,
+    ) {
+      final after = next.valueOrNull;
+      if (after == null) return;
+      _configure(after);
+      final before = previous?.valueOrNull;
+      // La primera vez que llegan los ajustes no hay nada con qué comparar, pero
+      // el capítulo puede llevar esperando traducción desde antes de que
+      // cargaran.
+      if (before == null) {
+        _syncTranslation();
+        return;
+      }
+      if (before.translationSourceLanguage != after.translationSourceLanguage ||
+          before.translationTargetLanguage != after.translationTargetLanguage ||
+          before.translationProvider != after.translationProvider) {
+        _syncTranslation();
+      }
+    });
+
+    // Cada capítulo nuevo se pide por separado: la traducción va por capítulo,
+    // no por obra.
+    ref.listenManual<ReaderState>(readerProvider(widget.workId), (
+      previous,
+      next,
+    ) {
+      if (previous?.currentChapter != next.currentChapter) {
+        _restoredForChapter = null;
+        _advance?.cancel();
+        _stopSpeech();
+      }
+      if (next.currentEntity != null &&
+          previous?.currentEntity != next.currentEntity) {
+        _syncTranslation();
+      }
+    });
+
     WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
+    _progress.dispose();
+    _scrollTimer?.cancel();
+    _advance?.cancel();
+    _stopSpeech();
+    _wake(false);
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
     _hideChromeTimer?.cancel();
+    _chromeVisible.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -88,7 +279,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   /// llamar en cada cambio de capítulo o de configuración sin miedo a duplicar
   /// peticiones.
   void _syncTranslation() {
-    if (!mounted) return;
+    if (!mounted || _edition != null) return;
     final state = ref.read(readerProvider(widget.workId));
     unawaited(
       ref
@@ -104,32 +295,49 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (!_scrollCtrl.hasClients) return;
     final position = _scrollCtrl.position;
 
-    _hideChromeTimer?.cancel();
-
     final notifier = ref.read(readerProvider(widget.workId).notifier);
     notifier.reportScrollPosition(position.pixels);
+    _progress.value = position.maxScrollExtent <= 0
+        ? 1
+        : (position.pixels / position.maxScrollExtent).clamp(0.0, 1.0);
+    if (position.extentAfter > 1) {
+      _advance?.cancel();
+      _advance = null;
+    } else if (position.maxScrollExtent > 0 &&
+        ref.read(settingsProvider).valueOrNull?.continuousReading == true) {
+      _advance ??= Timer(const Duration(milliseconds: 900), () {
+        if (mounted &&
+            !_speaking &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed) {
+          notifier.nextChapter();
+        }
+      });
+    }
 
-    // Llegar al final del capítulo cuenta como haberlo terminado.
+    // Llegar al final del capítulo cuenta como haberlo terminado (el notifier
+    // es idempotente, así que no vuelve a escribir en cada frame).
     if (position.pixels >= position.maxScrollExtent - UiConstants.spaceXl) {
       unawaited(notifier.markChapterFinished());
     }
-
-    // Los controles vuelven a verse al desplazar; el temporizador los oculta
-    // solos después para no estorbar la lectura.
-    if (!_showChrome) setState(() => _showChrome = true);
-    _scheduleHideChrome();
   }
 
   void _scheduleHideChrome() {
+    if (!_chromeVisible.value) return;
     _hideChromeTimer?.cancel();
     _hideChromeTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _showChrome = false);
+      if (mounted) _chromeVisible.value = false;
     });
   }
 
   void _toggleChrome() {
-    setState(() => _showChrome = !_showChrome);
-    if (_showChrome) _scheduleHideChrome();
+    _chromeVisible.value = !_chromeVisible.value;
+    if (_chromeVisible.value) {
+      _scheduleHideChrome();
+    } else {
+      _hideChromeTimer?.cancel();
+    }
   }
 
   /// Restaura la posición guardada una vez que el capítulo ya está en pantalla.
@@ -141,10 +349,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   /// "ScrollController not attached to any scroll views" justo al entrar al
   /// lector cuando la obra tenía progreso guardado.
   void _maybeRestorePosition(ReaderState state) {
-    final offset = ref
-        .read(readerProvider(widget.workId).notifier)
-        .positionToRestore;
-    if (offset == null || _restoredForChapter == state.currentChapter) return;
+    final offset =
+        (state.currentChapter == widget.initialChapter
+            ? widget.initialOffset
+            : null) ??
+        ref.read(readerProvider(widget.workId).notifier).positionToRestore;
+    if (_restoredForChapter == state.currentChapter) return;
     // Sin capítulo en pantalla (skeleton o error) todavía no hay nada que
     // restaurar: el build posterior, con el ListView ya montado, lo hará.
     if (state.currentEntity == null) return;
@@ -154,10 +364,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       if (!mounted || !_scrollCtrl.hasClients) return;
       // El extent real puede diferir del guardado (fuente, interlineado...):
       // se recorta al máximo en vez de descartar la restauración.
+      if (ref.read(readerProvider(widget.workId)).currentChapter !=
+          state.currentChapter) {
+        return;
+      }
+      if (offset == null) {
+        _onScroll();
+        return;
+      }
       final target = offset
           .clamp(0.0, _scrollCtrl.position.maxScrollExtent)
           .toDouble();
       _scrollCtrl.jumpTo(target);
+      _onScroll();
       context.showSnackBar('Resumed where you left off');
     });
   }
@@ -167,41 +386,29 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final state = ref.watch(readerProvider(widget.workId));
     final settings =
         ref.watch(settingsProvider).valueOrNull ?? const SettingsEntity();
-    final translationState = ref.watch(chapterTranslationProvider(widget.workId));
+    final translationState = ref.watch(
+      chapterTranslationProvider(widget.workId),
+    );
     final notifier = ref.read(readerProvider(widget.workId).notifier);
     final paper = _paperFor(context, settings);
 
-    // Un cambio de idioma o de proveedor llega por los ajustes, sin pasar por el
-    // lector: se escucha aquí para volver a pedir la traducción al momento.
-    ref.listen<AsyncValue<SettingsEntity>>(settingsProvider, (previous, next) {
-      final after = next.valueOrNull;
-      if (after == null) return;
-      final before = previous?.valueOrNull;
-      // La primera vez que llegan los ajustes no hay nada con qué comparar, pero
-      // el capítulo puede llevar esperando traducción desde antes de que
-      // cargaran.
-      if (before == null) {
-        _syncTranslation();
-        return;
-      }
-      if (before.translationSourceLanguage != after.translationSourceLanguage ||
-          before.translationTargetLanguage != after.translationTargetLanguage ||
-          before.translationProvider != after.translationProvider) {
-        _syncTranslation();
-      }
-    });
-
-    // Cada capítulo nuevo se pide por separado: la traducción va por capítulo,
-    // no por obra.
-    ref.listen<ReaderState>(readerProvider(widget.workId), (previous, next) {
-      if (previous?.currentChapter != next.currentChapter) _syncTranslation();
-    });
-
-    _maybeRestorePosition(state);
+    final language = _edition;
+    final offline = language == null || language == 'original'
+        ? null
+        : ref.watch(
+            offlineTranslationProvider((
+              work: widget.workId,
+              chapter: state.currentChapter,
+              language: language,
+            )),
+          );
+    if (offline?.isLoading != true) _maybeRestorePosition(state);
     _applySystemUi(settings);
 
     final chapter = state.currentEntity;
-    final translation = translationState.translationFor(state.currentChapter);
+    final translation = language == null
+        ? translationState.translationFor(state.currentChapter)
+        : offline?.valueOrNull;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
@@ -218,90 +425,173 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         backgroundColor: paper.background,
         body: GestureDetector(
           behavior: HitTestBehavior.translucent,
+          onHorizontalDragEnd: (event) {
+            if (state.isLoading) return;
+            final speed = event.primaryVelocity ?? 0;
+            if (speed < -350) notifier.nextChapter();
+            if (speed > 350) notifier.previousChapter();
+          },
           onTap: _toggleChrome,
           child: Stack(
             children: [
-              Column(
-                children: [
-                  if (_showChrome)
-                    _ReaderTopBar(
-                          state: state,
-                          paper: paper,
-                          onClose: () => context.pop(),
-                          onSettings: () => ReaderSettingsSheet.show(context),
-                          onChapters: () => _showChapterList(state),
-                          onTranslate: () => _showTranslation(state),
-                        )
-                        .animate()
-                        .fadeIn(duration: UiConstants.fastAnimationDuration)
-                        .slideY(begin: -0.6, curve: Curves.easeOut),
-                  Expanded(
-                    key: const ValueKey('reader-content'),
-                    child: _buildContent(
-                      state,
-                      settings,
-                      paper,
-                      notifier,
-                      // El capítulo traducido sustituye al original sólo si
-                      // existe: mientras llega, o si falla, se lee en su
-                      // idioma, que siempre es mejor que un hueco.
-                      translation?.html ?? chapter?.text ?? '',
-                      translation: translation,
-                      isTranslating: translationState.isTranslating(
-                        state.currentChapter,
-                      ),
-                      translationError:
-                          translationState.errorChapter == state.currentChapter
-                              ? translationState.error
-                              : null,
-                      onRetryTranslation: () => unawaited(
-                        ref
-                            .read(chapterTranslationProvider(widget.workId).notifier)
-                            .retranslate(
-                              chapterNumber: state.currentChapter,
-                              html: chapter?.text,
-                            ),
-                      ),
-                      onOpenTranslation: () => _showTranslation(state),
-                    ),
+              // Las barras se superponen sin cambiar el viewport ni el offset.
+              Positioned.fill(
+                child: SafeArea(
+                  child: Listener(
+                    onPointerDown: (_) => _touching = true,
+                    onPointerUp: (_) => _touching = false,
+                    onPointerCancel: (_) => _touching = false,
+                    child: offline?.isLoading == true
+                        ? ReaderSkeleton(paper: paper)
+                        : _buildContent(
+                            state,
+                            settings,
+                            paper,
+                            notifier,
+                            // El capítulo traducido sustituye al original sólo si
+                            // existe: mientras llega, o si falla, se lee en su
+                            // idioma, que siempre es mejor que un hueco.
+                            translation?.html ?? chapter?.text ?? '',
+                            translation: translation,
+                            isTranslating:
+                                language == null &&
+                                translationState.isTranslating(
+                                  state.currentChapter,
+                                ),
+                            translationError:
+                                offline != null && translation == null
+                                ? 'Translation unavailable. Showing original.'
+                                : language == null &&
+                                      translationState.errorChapter ==
+                                          state.currentChapter
+                                ? translationState.error
+                                : null,
+                            onRetryTranslation: offline != null
+                                ? () => _showTranslation(state)
+                                : () => unawaited(
+                                    ref
+                                        .read(
+                                          chapterTranslationProvider(
+                                            widget.workId,
+                                          ).notifier,
+                                        )
+                                        .retranslate(
+                                          chapterNumber: state.currentChapter,
+                                          html: chapter?.text,
+                                        ),
+                                  ),
+                            onOpenTranslation: () => _showTranslation(state),
+                          ),
                   ),
-                  if (_showChrome)
-                    _ReaderBottomBar(
-                          state: state,
-                          settings: settings,
-                          paper: paper,
-                        )
-                        .animate()
-                        .fadeIn(duration: UiConstants.fastAnimationDuration)
-                        .slideY(begin: 0.6, curve: Curves.easeOut),
-                ],
+                ),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _ReaderChromeSlot(
+                  visible: _chromeVisible,
+                  builder: (context) =>
+                      _ReaderTopBar(
+                            state: state,
+                            paper: paper,
+                            tools: PopupMenuButton<String>(
+                              tooltip: 'Reading tools',
+                              icon: Icon(Icons.more_vert, color: paper.text),
+                              onSelected: (value) {
+                                if (value == 'save') _bookmark(state);
+                                if (value == 'speak') {
+                                  _speak(
+                                    translation?.html ?? chapter?.text ?? '',
+                                    settings,
+                                  );
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'save',
+                                  enabled: chapter != null,
+                                  child: const Text('Bookmark position'),
+                                ),
+                                if (settings.ttsEnabled)
+                                  PopupMenuItem(
+                                    value: 'speak',
+                                    enabled: chapter != null,
+                                    child: Text(
+                                      _speaking ? 'Stop reading' : 'Read aloud',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            onClose: () => context.pop(),
+                            onSettings: () => ReaderSettingsSheet.show(context),
+                            onChapters: () => _showChapterList(state),
+                            onTranslate: () => _showTranslation(state),
+                            onWorkInfo: () =>
+                                context.push('/work/${widget.workId}'),
+                          )
+                          .animate()
+                          .fadeIn(duration: UiConstants.fastAnimationDuration)
+                          .slideY(begin: -0.6, curve: Curves.easeOut),
+                ),
+              ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: _ReaderChromeSlot(
+                  visible: _chromeVisible,
+                  builder: (context) =>
+                      ValueListenableBuilder<double>(
+                            valueListenable: _progress,
+                            builder: (_, fraction, child) => _ReaderBottomBar(
+                              fraction: fraction,
+                              state: state,
+                              settings: settings,
+                              paper: paper,
+                            ),
+                          )
+                          .animate()
+                          .fadeIn(duration: UiConstants.fastAnimationDuration)
+                          .slideY(begin: 0.6, curve: Curves.easeOut),
+                ),
               ),
               // Zonas de cambio de capítulo en los bordes: se muestran con el
               // texto de Ajustes, porque se pueden desactivar.
-              if (!_showChrome && settings.readerTapToScroll) ...[
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 56,
-                  child: _EdgeTap(
-                    icon: Icons.chevron_left_rounded,
-                    paper: paper,
-                    onTap: notifier.previousChapter,
-                  ),
+              Positioned.fill(
+                child: _ReaderChromeSlot(
+                  visible: _chromeVisible,
+                  inverted: true,
+                  builder: (context) => settings.readerTapToScroll
+                      ? Stack(
+                          children: [
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: 56,
+                              child: _EdgeTap(
+                                icon: Icons.chevron_left_rounded,
+                                paper: paper,
+                                onTap: notifier.previousChapter,
+                              ),
+                            ),
+                            Positioned(
+                              right: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: 56,
+                              child: _EdgeTap(
+                                icon: Icons.chevron_right_rounded,
+                                paper: paper,
+                                onTap: notifier.nextChapter,
+                              ),
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
                 ),
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: 56,
-                  child: _EdgeTap(
-                    icon: Icons.chevron_right_rounded,
-                    paper: paper,
-                    onTap: notifier.nextChapter,
-                  ),
-                ),
-              ],
+              ),
             ],
           ),
         ),
@@ -338,93 +628,124 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final wordCount = state.currentWordCount;
     final textScale = MediaQuery.textScalerOf(context).scale(1);
 
-    return ListView(
-      controller: _scrollCtrl,
-      padding: EdgeInsets.symmetric(
-        horizontal: settings.readerMargin,
-        vertical: UiConstants.spaceLg,
-      ),
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: UiConstants.maxReadingWidth,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  state.currentTitle,
-                  style: ReaderTypography.chapterTitle(
-                    fontSize: settings.readerFontSize * 1.35,
-                    fontFamily: ReaderFonts.familyFor(
-                      settings.readerFontFamily,
-                    ),
-                    color: paper.text,
-                    textScale: textScale,
-                  ),
-                ),
-                const SizedBox(height: UiConstants.spaceSm),
-                Text(
-                  'Chapter ${state.currentChapter}'
-                  '${state.totalChapters > 0 ? ' of ${state.totalChapters}' : ''}'
-                  '${wordCount > 0 ? ' · ${TextUtils.readingTime(wordCount)}' : ''}',
-                  style: ReaderTypography.meta(
-                    fontSize: settings.readerFontSize * 0.85,
-                    color: paper.mutedText,
-                  ),
-                ),
-                const SizedBox(height: UiConstants.spaceXl),
-                _TranslationStatus(
-                  paper: paper,
-                  isTranslating: isTranslating,
-                  translation: translation,
-                  targetLabel: TranslationConstants.shortLabelOf(
-                    settings.translationTargetLanguage,
-                  ),
-                  error: translationError,
-                  onRetry: onRetryTranslation,
-                  onTap: onOpenTranslation,
-                ),
-                Html(
-                  data: text,
-                  style: {
-                    'body': Style(
-                      fontSize: FontSize(settings.readerFontSize * textScale),
-                      lineHeight: LineHeight(settings.readerLineHeight),
-                      color: paper.text,
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (event) {
+        if (event.depth == 0 && event.dragDetails != null) {
+          _hideChromeTimer?.cancel();
+          _chromeVisible.value = false;
+        }
+        return false;
+      },
+      child: ListView(
+        key: ValueKey(state.currentChapter),
+        controller: _scrollCtrl,
+        padding: EdgeInsets.symmetric(
+          horizontal: settings.readerMargin,
+          // Deja el título y las acciones finales accesibles con barras visibles.
+          vertical: kMinInteractiveDimension + UiConstants.spaceLg,
+        ),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: UiConstants.maxReadingWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    state.currentTitle,
+                    style: ReaderTypography.chapterTitle(
+                      fontSize: settings.readerFontSize * 1.35,
                       fontFamily: ReaderFonts.familyFor(
                         settings.readerFontFamily,
                       ),
-                      margin: Margins.zero,
-                      padding: HtmlPaddings.zero,
+                      color: paper.text,
+                      textScale: textScale,
                     ),
-                    'p': Style(
-                      margin: Margins.only(bottom: settings.readerFontSize),
-                    ),
-                    'blockquote': Style(
-                      padding: HtmlPaddings(
-                        left: HtmlPadding(UiConstants.spaceMd),
-                      ),
+                  ),
+                  const SizedBox(height: UiConstants.spaceSm),
+                  Text(
+                    'Chapter ${state.currentChapter}'
+                    '${state.totalChapters > 0 ? ' of ${state.totalChapters}' : ''}'
+                    '${wordCount > 0 ? ' · ${TextUtils.readingTime(wordCount)}' : ''}',
+                    style: ReaderTypography.meta(
+                      fontSize: settings.readerFontSize * 0.85,
                       color: paper.mutedText,
                     ),
-                  },
-                ),
-                const SizedBox(height: UiConstants.sectionPadding),
-                _ChapterEnd(
-                  isLast: isLast,
-                  paper: paper,
-                  onPrevious: state.currentChapter > 1
-                      ? notifier.previousChapter
-                      : null,
-                  onNext: isLast ? null : notifier.nextChapter,
-                  onFinish: isLast ? () => _finish(notifier) : null,
-                ),
-              ],
+                  ),
+                  const SizedBox(height: UiConstants.spaceXl),
+                  _TranslationStatus(
+                    paper: paper,
+                    isTranslating: isTranslating,
+                    translation: translation,
+                    targetLabel: TranslationConstants.shortLabelOf(
+                      settings.translationTargetLanguage,
+                    ),
+                    error: translationError,
+                    onRetry: onRetryTranslation,
+                    onTap: onOpenTranslation,
+                  ),
+                  _htmlFor(text, settings, paper, textScale),
+                  const SizedBox(height: UiConstants.sectionPadding),
+                  _ChapterEnd(
+                    isLast: isLast,
+                    paper: paper,
+                    onPrevious: state.currentChapter > 1
+                        ? notifier.previousChapter
+                        : null,
+                    onNext: isLast ? null : notifier.nextChapter,
+                    onFinish: isLast ? () => _finish(notifier) : null,
+                  ),
+                ],
+              ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Construye el `Html` del capítulo una sola vez mientras no cambien ni el
+  /// texto ni los ajustes tipográficos ni el papel.
+  ///
+  /// La precarga y el progreso pueden actualizar el lector sin cambiar el texto.
+  Html _htmlFor(
+    String text,
+    SettingsEntity settings,
+    ReaderPaper paper,
+    double textScale,
+  ) {
+    final key = (
+      text: text,
+      fontSize: settings.readerFontSize,
+      lineHeight: settings.readerLineHeight,
+      fontFamily: ReaderFonts.familyFor(settings.readerFontFamily),
+      textColor: paper.text,
+      mutedColor: paper.mutedText,
+      textScale: textScale,
+    );
+    final cached = _cachedHtml;
+    if (cached != null && _htmlCacheKey == key) return cached;
+
+    _htmlCacheKey = key;
+    return _cachedHtml = Html(
+      data: text,
+      style: {
+        'body': Style(
+          fontSize: FontSize(settings.readerFontSize * textScale),
+          lineHeight: LineHeight(settings.readerLineHeight),
+          color: paper.text,
+          fontFamily: key.fontFamily,
+          margin: Margins.zero,
+          padding: HtmlPaddings.zero,
         ),
-      ],
+        'p': Style(margin: Margins.only(bottom: settings.readerFontSize)),
+        'blockquote': Style(
+          padding: HtmlPaddings(left: HtmlPadding(UiConstants.spaceMd)),
+          color: paper.mutedText,
+        ),
+      },
     );
   }
 
@@ -448,7 +769,52 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     );
   }
 
-  void _showTranslation(ReaderState state) {
+  Future<void> _showTranslation(ReaderState state) async {
+    final versions = (await ref.read(downloadsProvider.future)).where(
+      (d) =>
+          d.workId == widget.workId &&
+          d.targetLanguage != null &&
+          d.downloadedChapters >= state.currentChapter,
+    );
+    if (!mounted) return;
+    if (versions.isNotEmpty || _edition != null) {
+      final selected = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              ListTile(
+                title: const Text('Original'),
+                leading: const Icon(Icons.menu_book_outlined),
+                selected: _edition == 'original',
+                onTap: () => Navigator.pop(ctx, 'original'),
+              ),
+              for (final edition in versions)
+                ListTile(
+                  title: Text(
+                    TranslationConstants.labelOf(edition.targetLanguage!),
+                  ),
+                  subtitle: const Text('Downloaded'),
+                  selected: _edition == edition.targetLanguage,
+                  leading: const Icon(Icons.offline_pin_outlined),
+                  onTap: () => Navigator.pop(ctx, edition.targetLanguage),
+                ),
+              ListTile(
+                title: const Text('Translation settings'),
+                leading: const Icon(Icons.translate),
+                onTap: () => Navigator.pop(ctx, 'settings'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || selected == null) return;
+      _stopSpeech();
+      setState(() => _edition = selected == 'settings' ? null : selected);
+      if (selected != 'settings') return;
+    }
     TranslationSheet.show(
       context,
       workId: widget.workId,
@@ -481,24 +847,27 @@ class _ReaderTopBar extends StatelessWidget {
   const _ReaderTopBar({
     required this.state,
     required this.paper,
+    required this.tools,
     required this.onClose,
     required this.onSettings,
     required this.onChapters,
     required this.onTranslate,
+    required this.onWorkInfo,
   });
 
   final ReaderState state;
   final ReaderPaper paper;
+  final Widget tools;
   final VoidCallback onClose;
   final VoidCallback onSettings;
   final VoidCallback onChapters;
   final VoidCallback onTranslate;
+  final VoidCallback onWorkInfo;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       color: paper.background,
-      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
       child: SafeArea(
         bottom: false,
         child: Row(
@@ -518,6 +887,12 @@ class _ReaderTopBar extends StatelessWidget {
               ),
             ),
             IconButton(
+              tooltip: 'Work info',
+              icon: const Icon(Icons.info_outline_rounded),
+              color: paper.text,
+              onPressed: onWorkInfo,
+            ),
+            IconButton(
               tooltip: 'Chapters',
               icon: const Icon(Icons.list_rounded),
               color: paper.text,
@@ -535,6 +910,7 @@ class _ReaderTopBar extends StatelessWidget {
               color: paper.text,
               onPressed: onSettings,
             ),
+            tools,
           ],
         ),
       ),
@@ -544,7 +920,9 @@ class _ReaderTopBar extends StatelessWidget {
 
 /// Barra inferior: progreso de la obra y tiempo restante real del capítulo.
 class _ReaderBottomBar extends StatelessWidget {
+  final double fraction;
   const _ReaderBottomBar({
+    required this.fraction,
     required this.state,
     required this.settings,
     required this.paper,
@@ -556,11 +934,8 @@ class _ReaderBottomBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = state.totalChapters > 0
-        ? (state.currentChapter / state.totalChapters).clamp(0.0, 1.0)
-        : 0.0;
-    final words = state.currentWordCount;
-
+    final progress = fraction;
+    final words = (state.currentWordCount * (1 - fraction)).ceil();
     return Container(
       color: paper.background,
       child: SafeArea(
@@ -584,7 +959,7 @@ class _ReaderBottomBar extends StatelessWidget {
               child: Row(
                 children: [
                   Text(
-                    '${state.currentChapter}/${state.totalChapters > 0 ? state.totalChapters : '?'}',
+                    '${(fraction * 100).round()}% · ${state.currentChapter}/${state.totalChapters > 0 ? state.totalChapters : '?'}',
                     style: TextStyle(color: paper.mutedText, fontSize: 12),
                   ),
                   const Spacer(),
@@ -668,7 +1043,9 @@ class _TranslationStatus extends StatelessWidget {
           onPressed: onRetry,
           style: TextButton.styleFrom(
             minimumSize: const Size(0, UiConstants.minTapTarget - 16),
-            padding: const EdgeInsets.symmetric(horizontal: UiConstants.spaceSm),
+            padding: const EdgeInsets.symmetric(
+              horizontal: UiConstants.spaceSm,
+            ),
           ),
           child: const Text('Retry'),
         ),
@@ -709,7 +1086,11 @@ class _TranslationStatus extends StatelessWidget {
       child: Row(
         children: [
           if (icon != null) ...[
-            Icon(icon, size: UiConstants.smallIconSize, color: iconColor ?? paper.mutedText),
+            Icon(
+              icon,
+              size: UiConstants.smallIconSize,
+              color: iconColor ?? paper.mutedText,
+            ),
             const SizedBox(width: UiConstants.spaceXs),
           ],
           Expanded(child: child),
@@ -839,6 +1220,40 @@ class _EdgeTap extends StatelessWidget {
   }
 }
 
+/// Firma de los datos que afectan al `Html` renderizado.
+typedef _HtmlCacheKey = ({
+  String text,
+  double fontSize,
+  double lineHeight,
+  String? fontFamily,
+  Color textColor,
+  Color mutedColor,
+  double textScale,
+});
+
+/// Hueco de las barras y zonas táctiles del lector.
+///
+/// Escucha [visible] por su cuenta: mostrar u ocultar los controles sólo
+/// reconstruye este widget, sin tocar el contenido del capítulo.
+class _ReaderChromeSlot extends StatelessWidget {
+  const _ReaderChromeSlot({
+    required this.visible,
+    required this.builder,
+    this.inverted = false,
+  });
+
+  final ValueListenable<bool> visible;
+  final WidgetBuilder builder;
+  final bool inverted;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: visible,
+    builder: (context, shown, _) =>
+        shown != inverted ? builder(context) : const SizedBox.shrink(),
+  );
+}
+
 /// Lista de capítulos del lector.
 class ChapterListSheet extends StatelessWidget {
   const ChapterListSheet({
@@ -866,7 +1281,6 @@ class ChapterListSheet extends StatelessWidget {
         else
           Flexible(
             child: ListView.builder(
-              shrinkWrap: true,
               itemCount: totalChapters,
               itemBuilder: (context, index) {
                 final number = index + 1;

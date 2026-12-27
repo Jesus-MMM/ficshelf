@@ -1,3 +1,12 @@
+import '../../../domain/entities/library_item_entity.dart';
+import '../../../core/errors/result.dart';
+import '../../providers/database_provider.dart';
+import '../../providers/download_provider.dart';
+import '../../providers/settings_provider.dart';
+import '../../widgets/download_options.dart';
+import '../../../data/database/app_database.dart';
+import '../../../data/models/download_model.dart';
+import '../library/library_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -111,16 +120,15 @@ class _DetailBody extends ConsumerWidget {
             ),
           ),
         ),
-        SliverToBoxAdapter(
-          child: ResponsiveContent(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: UiConstants.pagePadding,
-              ),
-              child: _ChapterList(
-                work: work,
-                currentChapter: progress?.chapterNumber,
-              ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: UiConstants.pagePadding,
+          ),
+          sliver: SliverConstrainedCrossAxis(
+            maxExtent: UiConstants.maxContentWidth,
+            sliver: _ChapterList(
+              work: work,
+              currentChapter: progress?.chapterNumber,
             ),
           ),
         ),
@@ -155,6 +163,119 @@ class _WorkAppBar extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
       ),
       actions: [
+        IconButton(
+          tooltip: 'Save to shelf',
+          icon: const Icon(Icons.playlist_add_rounded),
+          onPressed: () async {
+            final items = await ref.read(libraryItemsProvider(null).future);
+            if (!context.mounted) return;
+            final current = items
+                .where(
+                  (item) =>
+                      item.workId == work.id &&
+                      item.shelf != ShelfTypeEntity.favorites &&
+                      item.shelf != ShelfTypeEntity.custom,
+                )
+                .firstOrNull;
+            final choice = await showModalBottomSheet<LibrarySection>(
+              context: context,
+              showDragHandle: true,
+              builder: (ctx) => SafeArea(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final section in librarySections.where(
+                      (s) => s.shelf != null,
+                    ))
+                      ListTile(
+                        leading: Icon(section.icon, color: section.color),
+                        title: Text(section.title),
+                        selected: section.shelf == current?.shelf,
+                        onTap: () => Navigator.pop(ctx, section),
+                      ),
+                  ],
+                ),
+              ),
+            );
+            if (choice == null || !context.mounted) return;
+            final repo = ref.read(libraryRepositoryProvider);
+            final result = current == null
+                ? await repo.addToLibrary(
+                    LibraryItemEntity(
+                      id: 'shelf:${work.id}',
+                      workId: work.id,
+                      workTitle: work.title,
+                      author: work.authors.firstOrNull,
+                      complete: work.complete,
+                      shelf: choice.shelf!,
+                      addedAt: DateTime.now(),
+                    ),
+                  )
+                : await repo.moveToShelf(current.id, choice.shelf!.name);
+            if (!context.mounted) return;
+            ref.invalidate(libraryItemsProvider);
+            ref.invalidate(libraryCountsProvider);
+            context.showSnackBar(
+              result is Success<void>
+                  ? 'Saved to ${choice.title}'
+                  : 'Could not save work',
+            );
+          },
+        ),
+        IconButton(
+          tooltip: 'Download for offline reading',
+          icon: const Icon(Icons.download_outlined),
+          onPressed: () async {
+            final settings = ref.read(settingsProvider).valueOrNull;
+            if (settings == null) {
+              context.showSnackBar('Settings are loading. Try again.');
+              return;
+            }
+            final choice = await showModalBottomSheet<String>(
+              context: context,
+              showDragHandle: true,
+              isScrollControlled: true,
+              builder: (_) => DownloadOptions(
+                settings: settings,
+                originalLanguage: work.language,
+              ),
+            );
+            if (choice == null || !context.mounted) return;
+            final language = choice.isEmpty ? null : choice;
+            final item = ref
+                .read(databaseProvider)
+                .downloadsBox
+                .get(AppDatabase.downloadKey(work.id, language));
+            if (item == null ||
+                item.totalChapters < work.nchapters ||
+                item.status == DownloadStatus.paused ||
+                item.status == DownloadStatus.failed) {
+              ref
+                  .read(downloadRepositoryProvider)
+                  .downloadWork(work.id, targetLanguage: language);
+            }
+            context.push('/downloads');
+          },
+        ),
+        IconButton(
+          tooltip: 'Refresh work',
+          icon: const Icon(Icons.refresh),
+          onPressed: () async {
+            try {
+              final db = ref.read(databaseProvider);
+              final fresh = await ref
+                  .read(ao3RemoteDataSourceProvider)
+                  .fetchWork(work.id);
+              if (fresh.nchapters < 1) throw StateError('Missing chapters');
+              await db.worksBox.put(work.id, fresh);
+              if (context.mounted) ref.invalidate(workDetailsProvider(work.id));
+            } catch (_) {
+              if (context.mounted) {
+                context.showSnackBar('Unable to refresh. Keeping saved copy.');
+              }
+            }
+          },
+        ),
         IconButton(
           tooltip: isFavorite ? 'Remove from favorites' : 'Add to favorites',
           onPressed: () => toggleFavorite(context, ref, work),
@@ -467,6 +588,11 @@ class _Tags extends StatelessWidget {
   }
 }
 
+/// Lista perezosa de capítulos.
+///
+/// Obras con 100+ capítulos no instancian todas sus filas al abrir la ficha:
+/// el `SliverList.builder` construye sólo las visibles dentro del
+/// `CustomScrollView`.
 class _ChapterList extends StatelessWidget {
   const _ChapterList({required this.work, required this.currentChapter});
 
@@ -477,27 +603,34 @@ class _ChapterList extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     if (work.nchapters <= 0) {
-      return Text(
-        'AO3 did not report any chapters for this work',
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+      return SliverToBoxAdapter(
+        child: Text(
+          'AO3 did not report any chapters for this work',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
       );
     }
 
-    return Card(
-      elevation: 0,
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (var index = 0; index < work.nchapters; index++)
-            _ChapterRow(
-              number: index + 1,
-              isCurrent: currentChapter == index + 1,
-              onTap: () => context.push('/reader/${work.id}/${index + 1}'),
-              showDivider: index != work.nchapters - 1,
+    final cardTheme = CardTheme.of(context);
+    return DecoratedSliver(
+      decoration: ShapeDecoration(
+        color: cardTheme.color ?? theme.cardColor,
+        shape:
+            cardTheme.shape ??
+            const RoundedRectangleBorder(
+              borderRadius: BorderRadius.all(Radius.circular(12)),
             ),
-        ],
+      ),
+      sliver: SliverList.builder(
+        itemCount: work.nchapters,
+        itemBuilder: (context, index) => _ChapterRow(
+          number: index + 1,
+          isCurrent: currentChapter == index + 1,
+          onTap: () => context.push('/reader/${work.id}/${index + 1}'),
+          showDivider: index != work.nchapters - 1,
+        ),
       ),
     );
   }

@@ -75,7 +75,7 @@ Map<String, List<String>> getResources() {
 }
 
 Future<bool> hasResource(String resource) async {
- final path = p.dirname(p.fromUri(await Isolate.resolvePackageUri(Uri.parse('package:ao3/ao3.dart'))));
+ final path = p.dirname(p.fromUri(await Isolate.resolvePackageUri(Uri.parse('package:ao3_client/ao3.dart'))));
  final resourcesPath = p.join(path, 'resources');
  final files = await Directory(resourcesPath).list().toList();
  return files.any((file) => p.basename(file.path) == '$resource.pkl');
@@ -83,7 +83,7 @@ Future<bool> hasResource(String resource) async {
 
 
 Future<void> _downloadFandom(String fandomKey, String name) async {
- final path = p.dirname(p.fromUri(await Isolate.resolvePackageUri(Uri.parse('package:ao3/ao3.dart'))));
+ final path = p.dirname(p.fromUri(await Isolate.resolvePackageUri(Uri.parse('package:ao3_client/ao3.dart'))));
  final fandoms = <String>[];
 
  try {
@@ -118,7 +118,7 @@ Future<void> _downloadFandom(String fandomKey, String name) async {
 
 
 Future<void> _downloadLanguages() async {
- final path = p.dirname(p.fromUri(await Isolate.resolvePackageUri(Uri.parse('package:ao3/ao3.dart'))));
+ final path = p.dirname(p.fromUri(await Isolate.resolvePackageUri(Uri.parse('package:ao3_client/ao3.dart'))));
   final List<Map<String, dynamic>> languages = [];
 
  try {

@@ -16,7 +16,9 @@ import 'translation/translation_client.dart';
 /// Falla lanzando [AppException], como el resto de datasources: envolverlo en
 /// `Result` es trabajo del repositorio.
 class TranslationRemoteDataSource {
-  TranslationRemoteDataSource({this.http});
+  TranslationRemoteDataSource({this.http, this.beforeBatch});
+  // Downloads require a complete response and recheck pause/Wi-Fi per batch.
+  final Future<void> Function()? beforeBatch;
 
   /// Cliente HTTP que se pasa a los proveedores. `null` para que cada uno cree
   /// el suyo; se inyecta en las pruebas.
@@ -58,6 +60,7 @@ class TranslationRemoteDataSource {
 
     for (final batch in batches) {
       try {
+        await beforeBatch?.call();
         final response = await client.translate(
           text: batch.payload,
           sourceLanguage: config.sourceLanguage,
@@ -69,8 +72,11 @@ class TranslationRemoteDataSource {
           '${response.text.length} chars',
         );
         detectedSource ??= response.detectedSource;
-        translated.addAll(batch.read(response.text));
+        translated.addAll(
+          batch.read(response.text, strict: beforeBatch != null),
+        );
       } catch (error) {
+        if (beforeBatch != null) rethrow;
         // Un lote que falla no tira el capítulo: se conserva su texto original
         // y se sigue con el resto, que es lo que hace tolerable traducir sin
         // red fiable.
@@ -130,12 +136,11 @@ class TranslationRemoteDataSource {
     String html,
     TranslationConfig config, {
     String? source,
-  }) =>
-      TranslatedChapter(
-        chapterNumber: chapterNumber,
-        html: html,
-        sourceLanguage: source ?? config.targetLanguage,
-        targetLanguage: config.targetLanguage,
-        provider: config.provider,
-      );
+  }) => TranslatedChapter(
+    chapterNumber: chapterNumber,
+    html: html,
+    sourceLanguage: source ?? config.targetLanguage,
+    targetLanguage: config.targetLanguage,
+    provider: config.provider,
+  );
 }

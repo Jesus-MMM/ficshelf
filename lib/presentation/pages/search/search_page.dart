@@ -1,3 +1,4 @@
+import '../../providers/database_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,10 +27,36 @@ class SearchPage extends ConsumerStatefulWidget {
   ConsumerState<SearchPage> createState() => _SearchPageState();
 }
 
+int? ao3WorkId(String text) {
+  final uri = Uri.tryParse(text.trim());
+  if (uri == null ||
+      !['https', 'http'].contains(uri.scheme) ||
+      !['archiveofourown.org', 'www.archiveofourown.org'].contains(uri.host)) {
+    return null;
+  }
+  final match = RegExp(r'(?:^|/)works/(\d+)(?:/|$)').firstMatch(uri.path);
+  return int.tryParse(match?[1] ?? '');
+}
+
 class _SearchPageState extends ConsumerState<SearchPage> {
   final _searchCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
   final _focusNode = FocusNode();
+
+  /// El campo se construye una sola vez: ni escribir ni recibir resultados
+  /// reconstruye el `TextField` (sólo el botón de limpiar y la insignia de
+  /// filtros escuchan lo que les corresponde).
+  late final Widget _searchField = _SearchField(
+    controller: _searchCtrl,
+    focusNode: _focusNode,
+    onChanged: (text) => ref
+        .read(searchProvider.notifier)
+        .debouncedSearch(ao3WorkId(text) == null ? text : ''),
+    onSubmitted: _runSearch,
+    onClear: _clear,
+    onFilters: _openFilters,
+    onSaved: _saved,
+  );
 
   @override
   void initState() {
@@ -64,16 +91,124 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _focusNode.requestFocus();
   }
 
-  Future<void> _openFilters(SearchState state) async {
+  Future<List<String>> _suggest(String field, String term) async {
+    final values = <String>{};
+    for (final w in ref.read(databaseProvider).worksBox.values) {
+      final names = switch (field) {
+        'Fandom' => w.fandoms,
+        'Characters' => w.characters,
+        'Relationships' => w.relationships,
+        _ => w.tags,
+      };
+      values.addAll(
+        names.where((n) => n.toLowerCase().contains(term.toLowerCase())),
+      );
+    }
+    if (values.length < 5) {
+      try {
+        final ds = ref.read(ao3RemoteDataSourceProvider);
+        final rows = await ds
+            .suggestions(field, term)
+            .timeout(const Duration(seconds: 4));
+        values.addAll(rows);
+      } catch (_) {
+        /* Las sugerencias locales funcionan sin conexión. */
+      }
+    }
+    return values.toList();
+  }
+
+  Future<void> _saved() async {
+    final box = ref.read(databaseProvider).local;
+    final selected = await showModalBottomSheet<SearchFilters>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          final saved = Map<String, dynamic>.from(
+            box.get('searches', defaultValue: {}),
+          );
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  title: const Text('Save current search'),
+                  leading: const Icon(Icons.add),
+                  onTap: () async {
+                    final name = await showDialog<String>(
+                      context: ctx,
+                      builder: (dialog) => AlertDialog(
+                        title: const Text('Search name'),
+                        content: TextField(
+                          autofocus: true,
+                          maxLength: 80,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (v) => Navigator.pop(dialog, v.trim()),
+                        ),
+                      ),
+                    );
+                    if (name == null || name.isEmpty || !ctx.mounted) return;
+                    final filters =
+                        ref.read(searchProvider).filters ??
+                        const SearchFilters();
+                    saved[name] = filters
+                        .copyWith(anyField: _searchCtrl.text.trim())
+                        .toMap();
+                    await box.put('searches', saved);
+                    if (ctx.mounted) refresh(() {});
+                  },
+                ),
+                for (final entry in saved.entries)
+                  ListTile(
+                    title: Text(entry.key),
+                    onTap: () =>
+                        Navigator.pop(ctx, SearchFilters.fromMap(entry.value)),
+                    trailing: IconButton(
+                      tooltip: 'Delete saved search',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () async {
+                        saved.remove(entry.key);
+                        await box.put('searches', saved);
+                        if (ctx.mounted) refresh(() {});
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || selected == null) return;
+    _searchCtrl.text = selected.anyField ?? '';
+    await ref
+        .read(searchProvider.notifier)
+        .search(_searchCtrl.text, filters: selected);
+  }
+
+  Future<void> _openFilters() async {
     final applied = await SearchFilterSheet.show(
       context,
-      state.filters ?? const SearchFilters(),
+      ref.read(searchProvider).filters ?? const SearchFilters(),
+      suggest: _suggest,
     );
     if (applied == null || !mounted) return;
-    await ref.read(searchProvider.notifier).applyFilters(applied);
+    await ref
+        .read(searchProvider.notifier)
+        .search(
+          _searchCtrl.text,
+          filters: applied.copyWith(anyField: _searchCtrl.text.trim()),
+        );
   }
 
   void _runSearch(String query) {
+    final id = ao3WorkId(query);
+    if (id != null) {
+      _focusNode.unfocus();
+      context.push('/work/$id');
+      return;
+    }
     if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
     // Envío explícito: es lo que graba el historial, no cada tecla con debounce.
     ref.read(searchProvider.notifier).submit(query);
@@ -92,27 +227,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(searchProvider);
-    final notifier = ref.read(searchProvider.notifier);
 
     return Scaffold(
       body: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            _SearchField(
-              controller: _searchCtrl,
-              focusNode: _focusNode,
-              onChanged: notifier.debouncedSearch,
-              onSubmitted: _runSearch,
-              onClear: _clear,
-              onFilters: () => _openFilters(state),
-              activeFilters: _activeFilterCount(state),
-            ),
+            _searchField,
             if (_hasActiveFilters(state))
-              _ActiveFilters(
-                filters: state.filters!,
-                onRemove: () => _openFilters(state),
-              ),
+              _ActiveFilters(filters: state.filters!, onRemove: _openFilters),
             Expanded(child: _buildBody(state)),
           ],
         ),
@@ -134,6 +257,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (state.results.isEmpty) return _NoResults(query: state.query);
 
     return ListView.separated(
+      key: ValueKey(state.query),
       controller: _scrollCtrl,
       padding: const EdgeInsets.fromLTRB(
         UiConstants.pagePadding,
@@ -156,22 +280,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   bool _hasActiveFilters(SearchState state) => _activeFilterCount(state) > 0;
+}
 
-  int _activeFilterCount(SearchState state) {
-    final filters = state.filters;
-    if (filters == null) return 0;
-    var count = 0;
-    if (filters.rating != null) count++;
-    if (filters.completionStatus != null) count++;
-    if (filters.minWords != null || filters.maxWords != null) count++;
-    if (filters.sortColumn != 'kudos_count' || filters.sortDirection != 'desc') {
-      count++;
-    }
-    return count;
+int _activeFilterCount(SearchState state) {
+  final filters = state.filters;
+  if (filters == null) return 0;
+  var count = filters.advanced.length;
+  if (filters.rating != null) count++;
+  if (filters.completionStatus != null) count++;
+  if (filters.minWords != null || filters.maxWords != null) count++;
+  if (filters.sortColumn != '_score' || filters.sortDirection != 'desc') {
+    count++;
   }
+  return count;
 }
 
 /// Campo de búsqueda con limpieza y filtros.
+///
+/// Sólo el botón de limpiar escucha el texto y sólo el botón de filtros
+/// escucha los filtros: el `TextField` no se reconstruye al teclear ni al
+/// recibir resultados.
 class _SearchField extends StatelessWidget {
   const _SearchField({
     required this.controller,
@@ -180,7 +308,7 @@ class _SearchField extends StatelessWidget {
     required this.onSubmitted,
     required this.onClear,
     required this.onFilters,
-    required this.activeFilters,
+    required this.onSaved,
   });
 
   final TextEditingController controller;
@@ -188,8 +316,8 @@ class _SearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
+  final VoidCallback onSaved;
   final VoidCallback onFilters;
-  final int activeFilters;
 
   @override
   Widget build(BuildContext context) {
@@ -203,44 +331,74 @@ class _SearchField extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: ValueListenableBuilder<TextEditingValue>(
-              valueListenable: controller,
-              builder: (context, value, _) {
-                return TextField(
+            child: TextField(
+              controller: controller,
+              focusNode: focusNode,
+              textInputAction: TextInputAction.search,
+              onChanged: onChanged,
+              onSubmitted: onSubmitted,
+              decoration: InputDecoration(
+                hintText: 'Works, fandoms, authors, tags',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _ClearButton(
                   controller: controller,
-                  focusNode: focusNode,
-                  textInputAction: TextInputAction.search,
-                  onChanged: onChanged,
-                  onSubmitted: onSubmitted,
-                  decoration: InputDecoration(
-                    hintText: 'Works, fandoms, authors, tags',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: value.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear search',
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: onClear,
-                          ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: UiConstants.spaceSm),
-          Badge(
-            isLabelVisible: activeFilters > 0,
-            label: Text('$activeFilters'),
-            child: IconButton.filledTonal(
-              tooltip: 'Filters',
-              onPressed: onFilters,
-              icon: const Icon(Icons.tune_rounded),
-              style: IconButton.styleFrom(
-                minimumSize: const Size.square(UiConstants.minTapTarget),
+                  onClear: onClear,
+                ),
               ),
             ),
           ),
+          const SizedBox(width: UiConstants.spaceSm),
+          IconButton(
+            tooltip: 'Saved searches',
+            onPressed: onSaved,
+            icon: const Icon(Icons.bookmarks_outlined),
+          ),
+          _FilterButton(onFilters: onFilters),
         ],
+      ),
+    );
+  }
+}
+
+class _ClearButton extends StatelessWidget {
+  const _ClearButton({required this.controller, required this.onClear});
+
+  final TextEditingController controller;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) => value.text.isEmpty
+          ? const SizedBox.shrink()
+          : IconButton(
+              tooltip: 'Clear search',
+              icon: const Icon(Icons.close_rounded),
+              onPressed: onClear,
+            ),
+    );
+  }
+}
+
+class _FilterButton extends ConsumerWidget {
+  const _FilterButton({required this.onFilters});
+
+  final VoidCallback onFilters;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final count = ref.watch(searchProvider.select(_activeFilterCount));
+    return Badge(
+      isLabelVisible: count > 0,
+      label: Text('$count'),
+      child: IconButton.filledTonal(
+        tooltip: 'Filters',
+        onPressed: onFilters,
+        icon: const Icon(Icons.tune_rounded),
+        style: IconButton.styleFrom(
+          minimumSize: const Size.square(UiConstants.minTapTarget),
+        ),
       ),
     );
   }
@@ -281,7 +439,9 @@ class _ActiveFilters extends StatelessWidget {
   }
 
   List<String> _labels(SearchFilters filters) {
-    final labels = <String>[];
+    final labels = [
+      for (final item in filters.advanced.entries) '${item.key}: ${item.value}',
+    ];
     for (final rating in SearchRating.values) {
       if (rating.id == filters.rating) {
         labels.add(rating.label);
@@ -294,7 +454,7 @@ class _ActiveFilters extends StatelessWidget {
       labels.add('Words ${filters.minWords ?? 0}–${filters.maxWords ?? '∞'}');
     }
     final sort = SearchSort.fromColumn(filters.sortColumn);
-    if (sort != SearchSort.kudos || filters.sortDirection != 'desc') {
+    if (sort != SearchSort.bestMatch || filters.sortDirection != 'desc') {
       labels.add('${sort.label} ${filters.sortDirection == 'asc' ? '↑' : '↓'}');
     }
     return labels;

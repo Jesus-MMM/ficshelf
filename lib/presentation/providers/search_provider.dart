@@ -20,6 +20,7 @@ class SearchState {
   final String? error;
   final int totalResults;
   final int currentPage;
+  final int? pages;
   final String query;
 
   /// Filtros que están viendo activa la aplicación (incluye la consulta).
@@ -35,13 +36,19 @@ class SearchState {
     this.error,
     this.totalResults = 0,
     this.currentPage = 1,
+    this.pages,
     this.query = '',
     this.filters,
     this.isLoadingMore = false,
   });
 
   /// No hay nada que mostrar todavía (ni siquiera se ha buscado).
-  bool get isIdle => query.isEmpty && (filters?.anyField?.isEmpty ?? true);
+  bool get isIdle =>
+      query.isEmpty &&
+      !isLoading &&
+      error == null &&
+      results.isEmpty &&
+      pages == null;
 
   /// Hay resultados que ya se han cargado.
   bool get hasResults => results.isNotEmpty;
@@ -50,8 +57,7 @@ class SearchState {
   bool get canLoadMore =>
       !isLoading &&
       !isLoadingMore &&
-      results.length < totalResults &&
-      totalResults > 0;
+      (pages == null ? results.length < totalResults : currentPage < pages!);
 
   SearchState copyWith({
     List<WorkEntity>? results,
@@ -60,6 +66,7 @@ class SearchState {
     bool clearError = false,
     int? totalResults,
     int? currentPage,
+    int? pages,
     String? query,
     SearchFilters? filters,
     bool? isLoadingMore,
@@ -69,6 +76,7 @@ class SearchState {
     error: clearError ? null : error,
     totalResults: totalResults ?? this.totalResults,
     currentPage: currentPage ?? this.currentPage,
+    pages: pages ?? this.pages,
     query: query ?? this.query,
     filters: filters ?? this.filters,
     isLoadingMore: isLoadingMore ?? this.isLoadingMore,
@@ -90,6 +98,38 @@ class SearchNotifier extends StateNotifier<SearchState> {
   SearchNotifier(this._ref) : super(const SearchState());
 
   final Ref _ref;
+  int _request = 0;
+  static final _separator = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+  static String _normalize(String text) =>
+      text.toLowerCase().replaceAll(_separator, ' ').trim();
+
+  static String _mainTitle(String query) {
+    final prefix = query.split(RegExp(r'[:：]')).first.trim();
+    return _normalize(prefix).contains(' ') ? prefix : query.trim();
+  }
+
+  // Mantener el orden de AO3 entre obras de la misma prioridad.
+  static List<WorkEntity> _rank(List<WorkEntity> works, String query) {
+    final exact = <WorkEntity>[];
+    final prefix = <WorkEntity>[];
+    final contains = <WorkEntity>[];
+    final other = <WorkEntity>[];
+    for (final work in works) {
+      final title = _normalize(work.title ?? '');
+      if (title == query) {
+        exact.add(work);
+      } else if (title.startsWith('$query ')) {
+        prefix.add(work);
+      } else if (' $title '.contains(' $query ')) {
+        contains.add(work);
+      } else {
+        other.add(work);
+      }
+    }
+    return [...exact, ...prefix, ...contains, ...other];
+  }
+
   final Debouncer _debouncer = Debouncer(
     delay: const Duration(milliseconds: 400),
   );
@@ -106,49 +146,101 @@ class SearchNotifier extends StateNotifier<SearchState> {
     SearchFilters? filters,
     bool saveToHistory = false,
   }) async {
+    _debouncer.cancel();
+    final request = ++_request;
     final base = filters ?? state.filters ?? const SearchFilters();
     final effective = base.copyWith(
-      anyField: query.trim().isNotEmpty ? query.trim() : base.anyField,
+      anyField: query.trim().isEmpty ? (filters?.anyField ?? '') : query.trim(),
       page: 1,
     );
 
     // Sin consulta ni filtros no hay nada que pedir: se muestra el estado en
     // reposo en lugar de gastar una petición.
     if ((effective.anyField?.isEmpty ?? true) &&
-        (effective.fandoms?.isEmpty ?? true) &&
-        (effective.tags?.isEmpty ?? true) &&
-        (effective.author?.isEmpty ?? true) &&
-        (effective.title?.isEmpty ?? true) &&
-        (effective.characters?.isEmpty ?? true)) {
+        effective.advanced.isEmpty &&
+        effective.rating == null &&
+        effective.completionStatus == null &&
+        effective.minWords == null &&
+        effective.maxWords == null) {
       state = SearchState(filters: effective, query: query.trim());
       return;
     }
 
-    state = state.copyWith(
+    state = SearchState(
       isLoading: true,
-      clearError: true,
       query: query.trim(),
       filters: effective,
     );
 
-    final result = await _repository.searchWithTotal(effective);
-    if (!mounted) return;
+    final key = _normalize(
+      effective.title?.trim().isNotEmpty == true ? effective.title! : query,
+    );
+    final byRelevance =
+        effective.sortColumn == '_score' &&
+        effective.sortDirection == 'desc' &&
+        key.isNotEmpty;
+    // AO3 puede interpretar los dos puntos y guiones como sintaxis de
+    // búsqueda. Localizamos por el título principal y comparamos también
+    // el subtítulo antes de decidir el orden, incluso al paginar.
+    final prefix = _mainTitle(query);
+    final hasSubtitle =
+        byRelevance &&
+        (effective.title?.isEmpty ?? true) &&
+        prefix != query.trim();
+    final explicitTitle = effective.title?.trim() ?? '';
+    final remote = explicitTitle.isNotEmpty && byRelevance
+        ? effective.copyWith(title: _mainTitle(explicitTitle))
+        : hasSubtitle
+        ? effective.copyWith(anyField: prefix)
+        : effective;
+    final result = await _repository.searchWithTotal(remote);
+    if (!mounted || request != _request) return;
+    final data = result is Success<Map<String, dynamic>> ? result.data : null;
+    final general =
+        data?['results'] as List<WorkEntity>? ?? const <WorkEntity>[];
+    var works = byRelevance ? _rank(general, key) : general;
+
+    // La coincidencia exacta puede estar en otra página o quedar fuera por
+    // la sintaxis de la búsqueda libre. Consultar el título con los mismos filtros.
+    if (byRelevance &&
+        (effective.title?.isEmpty ?? true) &&
+        (saveToHistory || key.split(' ').length >= 3) &&
+        (works.isEmpty || _normalize(works.first.title ?? '') != key) &&
+        (works.isEmpty ||
+            hasSubtitle ||
+            !_normalize(works.first.title ?? '').startsWith('$key '))) {
+      final titles = await _repository.searchWithTotal(
+        effective.copyWith(anyField: '', title: hasSubtitle ? prefix : key),
+      );
+      if (!mounted || request != _request) return;
+      if (titles is Success<Map<String, dynamic>>) {
+        final matches =
+            titles.data['results'] as List<WorkEntity>? ?? const <WorkEntity>[];
+        final ids = general.map((w) => w.id).toSet();
+        works = _rank([
+          ...general,
+          for (final work in matches)
+            if (_normalize(work.title ?? '').contains(key) && ids.add(work.id))
+              work,
+        ], key);
+      }
+    }
 
     // Linear en vez de result.when(): el registro en el historial se espera
     // dentro del mismo camino, para que submit() no acabe antes de grabar.
-    if (result is Failure<Map<String, dynamic>>) {
+    if (result is Failure<Map<String, dynamic>> && works.isEmpty) {
       state = state.copyWith(isLoading: false, error: result.error.message);
       return;
     }
 
-    final data = (result as Success<Map<String, dynamic>>).data;
-    final works = data['results'] as List<WorkEntity>? ?? const [];
-    final total = data['totalResults'] as int? ?? 0;
+    final total = data?['totalResults'] as int? ?? general.length;
     state = state.copyWith(
       results: works,
       isLoading: false,
-      totalResults: total,
+      totalResults: total < works.length ? works.length : total,
+      pages: data?['pages'] as int? ?? (total / 20).ceil(),
       currentPage: 1,
+      filters: remote,
     );
     if (saveToHistory) await recordSearch(query);
   }
@@ -159,7 +251,10 @@ class SearchNotifier extends StateNotifier<SearchState> {
   /// lista seguiría mostrando las obras de la consulta anterior.
   void clear() {
     _debouncer.cancel();
-    state = SearchState(filters: state.filters);
+    _request++;
+    state = SearchState(
+      filters: state.filters?.copyWith(anyField: '', page: 1),
+    );
   }
 
   /// Quita una entrada del historial sin tocar el resto.
@@ -179,6 +274,8 @@ class SearchNotifier extends StateNotifier<SearchState> {
   );
 
   void debouncedSearch(String query) {
+    if (query.trim().isEmpty) return clear();
+    _request++;
     _debouncer(() => search(query));
   }
 
@@ -188,22 +285,30 @@ class SearchNotifier extends StateNotifier<SearchState> {
 
   Future<void> loadMore() async {
     if (!state.canLoadMore) return;
+    final request = _request;
     final nextPage = state.currentPage + 1;
     state = state.copyWith(isLoadingMore: true, clearError: true);
 
     final result = await _repository.searchWithTotal(
       (state.filters ?? const SearchFilters()).copyWith(page: nextPage),
     );
-    if (!mounted) return;
+    if (!mounted || request != _request) return;
 
     result.when(
       (data) {
         final newResults = data['results'] as List<WorkEntity>? ?? const [];
+        final ids = state.results.map((work) => work.id).toSet();
+        final merged = [
+          ...state.results,
+          ...newResults.where((w) => ids.add(w.id)),
+        ];
+        final total = data['totalResults'] as int? ?? state.totalResults;
         state = state.copyWith(
-          results: [...state.results, ...newResults],
+          results: merged,
           isLoadingMore: false,
           currentPage: nextPage,
-          totalResults: data['totalResults'] as int? ?? state.totalResults,
+          pages: newResults.isEmpty ? nextPage : data['pages'] as int?,
+          totalResults: total < merged.length ? merged.length : total,
         );
       },
       (error) {

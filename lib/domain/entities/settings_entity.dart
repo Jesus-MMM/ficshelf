@@ -14,6 +14,8 @@ class SettingsEntity {
   final String? readerFontFamily;
   final bool readerTapToScroll;
   final bool readerShowTimeRemaining;
+  final int prefetchCount;
+  final bool continuousReading;
   final bool readerAutoScroll;
   final double readerAutoScrollSpeed;
   final bool readerFullScreen;
@@ -58,6 +60,8 @@ class SettingsEntity {
     this.readerFontFamily,
     this.readerTapToScroll = true,
     this.readerShowTimeRemaining = true,
+    this.prefetchCount = 1,
+    this.continuousReading = false,
     this.readerAutoScroll = false,
     this.readerAutoScrollSpeed = 0.5,
     this.readerFullScreen = false,
@@ -95,6 +99,8 @@ class SettingsEntity {
     String? readerFontFamily,
     bool? readerTapToScroll,
     bool? readerShowTimeRemaining,
+    int? prefetchCount,
+    bool? continuousReading,
     bool? readerAutoScroll,
     double? readerAutoScrollSpeed,
     bool? readerFullScreen,
@@ -119,46 +125,48 @@ class SettingsEntity {
     bool? analyticsEnabled,
     bool? saveSearchHistory,
     bool? smartRecommendations,
-  }) =>
-      SettingsEntity(
-        themeMode: themeMode ?? this.themeMode,
-        useAmoledDark: useAmoledDark ?? this.useAmoledDark,
-        useSepiaMode: useSepiaMode ?? this.useSepiaMode,
-        useSystemTheme: useSystemTheme ?? this.useSystemTheme,
-        readerFontSize: readerFontSize ?? this.readerFontSize,
-        readerLineHeight: readerLineHeight ?? this.readerLineHeight,
-        readerMargin: readerMargin ?? this.readerMargin,
-        readerFontFamily: readerFontFamily ?? this.readerFontFamily,
-        readerTapToScroll: readerTapToScroll ?? this.readerTapToScroll,
-        readerShowTimeRemaining: readerShowTimeRemaining ?? this.readerShowTimeRemaining,
-        readerAutoScroll: readerAutoScroll ?? this.readerAutoScroll,
-        readerAutoScrollSpeed: readerAutoScrollSpeed ?? this.readerAutoScrollSpeed,
-        readerFullScreen: readerFullScreen ?? this.readerFullScreen,
-        readerKeepScreenOn: readerKeepScreenOn ?? this.readerKeepScreenOn,
-        cacheSizeLimit: cacheSizeLimit ?? this.cacheSizeLimit,
-        autoDownload: autoDownload ?? this.autoDownload,
-        wifiOnlyDownload: wifiOnlyDownload ?? this.wifiOnlyDownload,
-        maxDownloadChapters: maxDownloadChapters ?? this.maxDownloadChapters,
-        downloadIncludeImages: downloadIncludeImages ?? this.downloadIncludeImages,
-        ttsEnabled: ttsEnabled ?? this.ttsEnabled,
-        ttsSpeed: ttsSpeed ?? this.ttsSpeed,
-        ttsPitch: ttsPitch ?? this.ttsPitch,
-        translationAutoTranslate:
-            translationAutoTranslate ?? this.translationAutoTranslate,
-        translationProvider: translationProvider ?? this.translationProvider,
-        translationSourceLanguage:
-            translationSourceLanguage ?? this.translationSourceLanguage,
-        translationTargetLanguage:
-            translationTargetLanguage ?? this.translationTargetLanguage,
-        translationLibreEndpoint:
-            translationLibreEndpoint ?? this.translationLibreEndpoint,
-        translationDeeplFreeTier:
-            translationDeeplFreeTier ?? this.translationDeeplFreeTier,
-        notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
-        notifyBookmarks: notifyBookmarks ?? this.notifyBookmarks,
-        notifySubscriptions: notifySubscriptions ?? this.notifySubscriptions,
-        analyticsEnabled: analyticsEnabled ?? this.analyticsEnabled,
-        saveSearchHistory: saveSearchHistory ?? this.saveSearchHistory,
-        smartRecommendations: smartRecommendations ?? this.smartRecommendations,
-      );
+  }) => SettingsEntity(
+    themeMode: themeMode ?? this.themeMode,
+    useAmoledDark: useAmoledDark ?? this.useAmoledDark,
+    useSepiaMode: useSepiaMode ?? this.useSepiaMode,
+    useSystemTheme: useSystemTheme ?? this.useSystemTheme,
+    readerFontSize: readerFontSize ?? this.readerFontSize,
+    readerLineHeight: readerLineHeight ?? this.readerLineHeight,
+    readerMargin: readerMargin ?? this.readerMargin,
+    readerFontFamily: readerFontFamily ?? this.readerFontFamily,
+    readerTapToScroll: readerTapToScroll ?? this.readerTapToScroll,
+    readerShowTimeRemaining:
+        readerShowTimeRemaining ?? this.readerShowTimeRemaining,
+    prefetchCount: prefetchCount ?? this.prefetchCount,
+    continuousReading: continuousReading ?? this.continuousReading,
+    readerAutoScroll: readerAutoScroll ?? this.readerAutoScroll,
+    readerAutoScrollSpeed: readerAutoScrollSpeed ?? this.readerAutoScrollSpeed,
+    readerFullScreen: readerFullScreen ?? this.readerFullScreen,
+    readerKeepScreenOn: readerKeepScreenOn ?? this.readerKeepScreenOn,
+    cacheSizeLimit: cacheSizeLimit ?? this.cacheSizeLimit,
+    autoDownload: autoDownload ?? this.autoDownload,
+    wifiOnlyDownload: wifiOnlyDownload ?? this.wifiOnlyDownload,
+    maxDownloadChapters: maxDownloadChapters ?? this.maxDownloadChapters,
+    downloadIncludeImages: downloadIncludeImages ?? this.downloadIncludeImages,
+    ttsEnabled: ttsEnabled ?? this.ttsEnabled,
+    ttsSpeed: ttsSpeed ?? this.ttsSpeed,
+    ttsPitch: ttsPitch ?? this.ttsPitch,
+    translationAutoTranslate:
+        translationAutoTranslate ?? this.translationAutoTranslate,
+    translationProvider: translationProvider ?? this.translationProvider,
+    translationSourceLanguage:
+        translationSourceLanguage ?? this.translationSourceLanguage,
+    translationTargetLanguage:
+        translationTargetLanguage ?? this.translationTargetLanguage,
+    translationLibreEndpoint:
+        translationLibreEndpoint ?? this.translationLibreEndpoint,
+    translationDeeplFreeTier:
+        translationDeeplFreeTier ?? this.translationDeeplFreeTier,
+    notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+    notifyBookmarks: notifyBookmarks ?? this.notifyBookmarks,
+    notifySubscriptions: notifySubscriptions ?? this.notifySubscriptions,
+    analyticsEnabled: analyticsEnabled ?? this.analyticsEnabled,
+    saveSearchHistory: saveSearchHistory ?? this.saveSearchHistory,
+    smartRecommendations: smartRecommendations ?? this.smartRecommendations,
+  );
 }

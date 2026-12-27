@@ -1,13 +1,14 @@
-import 'package:uuid/uuid.dart';
+import '../../domain/entities/translation_entity.dart';
+import '../datasources/remote/translation_remote_datasource.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:io';
-import 'package:path_provider/path_provider.dart';
+
 import '../../core/errors/result.dart';
 import '../../domain/entities/download_entity.dart';
 import '../../domain/repositories/download_repository.dart';
 import '../datasources/remote/ao3_remote_datasource.dart';
 import '../database/app_database.dart';
 import '../models/download_model.dart';
-import '../../core/errors/exceptions.dart';
 
 class DownloadRepositoryImpl implements DownloadRepository {
   final Ao3RemoteDataSource remoteDataSource;
@@ -16,70 +17,153 @@ class DownloadRepositoryImpl implements DownloadRepository {
   DownloadRepositoryImpl({
     required this.remoteDataSource,
     required this.database,
+    this.hasWifi,
+    this.configFor,
+    this.translator,
   });
+  final Future<bool> Function()? hasWifi;
+  final Future<TranslationConfig> Function(String)? configFor;
+  final TranslationRemoteDataSource? translator;
+  final _jobs = <String, Object>{};
+  Future<void> _queue = Future.value();
+
+  Future<bool> _allowed() async {
+    if (!(database.settingsBox.get('app_settings')?.wifiOnlyDownload ?? true)) {
+      return true;
+    }
+    if (hasWifi != null) return hasWifi!();
+    return (await Connectivity().checkConnectivity()).contains(
+      ConnectivityResult.wifi,
+    );
+  }
 
   @override
-  Future<Result<void>> downloadWork(int workId) async {
+  Future<Result<void>> downloadWork(
+    int workId, {
+    String? targetLanguage,
+  }) async {
+    final id = AppDatabase.downloadKey(workId, targetLanguage);
+    if (_jobs.containsKey(id)) {
+      return const Failure(AppFailure('Already downloading'));
+    }
+
+    final token = Object();
+    _jobs[id] = token;
+    final box = database.downloadsBox;
+    final work = database.worksBox.get(workId);
+    var item =
+        (box.get(id) ??
+                DownloadModel(
+                  id: id,
+                  workId: workId,
+                  targetLanguage: targetLanguage,
+                  workTitle: work?.title,
+                  author: work?.authors.firstOrNull,
+                ))
+            .copyWith(status: DownloadStatus.pending);
+    bool active() => _jobs[id] == token && box.containsKey(id);
     try {
-      final id = const Uuid().v4();
-      await database.downloadsBox.put(
-        id,
-        DownloadModel(
-          id: id,
-          workId: workId,
+      await box.put(id, item);
+      if (!active()) return const Success(null);
+      final job = _queue.then((_) async {
+        if (!active()) return;
+        if (!await _allowed()) throw StateError('Wi-Fi required');
+        final config = targetLanguage == null
+            ? null
+            : await configFor!(targetLanguage);
+        if (!active()) return;
+        final service =
+            translator ??
+            TranslationRemoteDataSource(
+              beforeBatch: () async {
+                if (!active() || !await _allowed() || !active()) {
+                  throw StateError('Download interrupted');
+                }
+              },
+            );
+        final details = work ?? await remoteDataSource.fetchWork(workId);
+        if (!active()) return;
+        await database.worksBox.put(workId, details);
+        final count = details.nchapters;
+        if (count < 1) throw StateError('Missing chapter count');
+        item = item.copyWith(
+          workTitle: details.title,
+          author: details.authors.firstOrNull,
+          totalChapters: count,
           status: DownloadStatus.downloading,
-        ),
-      );
-      try {
-        final data = await remoteDataSource.downloadWorkFile(workId);
-        final dir = await getApplicationDocumentsDirectory();
-        final filePath = '${dir.path}/downloads/$workId.pdf';
-        final file = File(filePath);
-        await file.create(recursive: true);
-        await file.writeAsBytes(data);
-        await database.downloadsBox.put(
-          id,
-          DownloadModel(
-            id: id,
-            workId: workId,
-            status: DownloadStatus.completed,
-            progress: 1.0,
-            filePath: filePath,
-            downloadedChapters: 1,
-            totalChapters: 1,
-            completedAt: DateTime.now(),
-          ),
         );
-      } catch (e) {
-        await database.downloadsBox.put(
-          id,
-          DownloadModel(
-            id: id,
-            workId: workId,
-            status: DownloadStatus.failed,
-          ),
-        );
-        rethrow;
-      }
+        if (!active()) return;
+        await box.put(id, item);
+        for (var n = 1; n <= count; n++) {
+          if (!active()) return;
+          final key = AppDatabase.chapterKey(workId, n);
+          if (!database.chaptersBox.containsKey(key)) {
+            if (!await _allowed()) throw StateError('Wi-Fi required');
+            if (!active()) return;
+            final chapter = await remoteDataSource.fetchChapter(workId, n);
+            if (!active()) return;
+            if (chapter.number != n) throw StateError('Wrong chapter');
+            await database.storeChapter(chapter);
+            if (n < count) {
+              await Future<void>.delayed(const Duration(seconds: 2));
+            }
+          }
+          if (!active()) return;
+          final editionKey = '$id:$n';
+          if (config != null &&
+              !database.translations.containsKey(editionKey)) {
+            final chapter = await database.chaptersBox.get(key);
+            if (!active()) return;
+            final translated = await service.translateChapter(
+              chapterNumber: n,
+              html: chapter!.text!,
+              config: config,
+            );
+            if (!active()) return;
+            if (translated.html.trim().isEmpty) {
+              throw StateError('Empty translation');
+            }
+            await database.translations.put(editionKey, {
+              'html': translated.html,
+              'source': translated.sourceLanguage,
+              'provider': translated.provider.name,
+            });
+            if (!active()) return;
+          }
+          item = item.copyWith(
+            downloadedChapters: n,
+            progress: n / count,
+            status: n == count
+                ? DownloadStatus.completed
+                : DownloadStatus.downloading,
+            completedAt: n == count ? DateTime.now() : null,
+          );
+          await box.put(id, item);
+        }
+      });
+      _queue = job.catchError((Object _) {});
+      await job;
       return const Success(null);
-    } on DownloadException catch (e) {
-      return Failure(AppFailure(e.message, code: e.code));
-    } catch (e) {
-      return Failure(AppFailure('Download failed: $e'));
+    } catch (error) {
+      if (active()) {
+        await box.put(id, item.copyWith(status: DownloadStatus.failed));
+      }
+      return Failure(AppFailure('Download failed: $error'));
+    } finally {
+      if (_jobs[id] == token) _jobs.remove(id);
     }
   }
 
   @override
   Future<Result<void>> downloadChapter(int workId, int chapterNumber) async {
     try {
-      final chapter = await remoteDataSource.fetchChapter(workId, chapterNumber);
-      final dir = await getApplicationDocumentsDirectory();
-      final filePath = '${dir.path}/downloads/$workId/chapter_$chapterNumber.html';
-      final file = File(filePath);
-      await file.create(recursive: true);
-      if (chapter.text != null) {
-        await file.writeAsString(chapter.text!);
-      }
+      if (!await _allowed()) return const Failure(AppFailure('Wi-Fi required'));
+      final chapter = await remoteDataSource.fetchChapter(
+        workId,
+        chapterNumber,
+      );
+      if (chapter.number != chapterNumber) throw StateError('Wrong chapter');
+      await database.storeChapter(chapter);
       return const Success(null);
     } catch (e) {
       return Failure(AppFailure('Chapter download failed: $e'));
@@ -91,19 +175,26 @@ class DownloadRepositoryImpl implements DownloadRepository {
     try {
       final downloads = database.downloadsBox.values.toList();
       downloads.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return Success(downloads.map((d) => DownloadEntity(
-        id: d.id,
-        workId: d.workId,
-        workTitle: d.workTitle,
-        author: d.author,
-        progress: d.progress,
-        status: _mapStatus(d.status),
-        filePath: d.filePath,
-        downloadedChapters: d.downloadedChapters,
-        totalChapters: d.totalChapters,
-        createdAt: d.createdAt,
-        completedAt: d.completedAt,
-      )).toList());
+      return Success(
+        downloads
+            .map(
+              (d) => DownloadEntity(
+                id: d.id,
+                workId: d.workId,
+                workTitle: d.workTitle,
+                author: d.author,
+                targetLanguage: d.targetLanguage,
+                progress: d.progress,
+                status: _mapStatus(d.status),
+                filePath: d.filePath,
+                downloadedChapters: d.downloadedChapters,
+                totalChapters: d.totalChapters,
+                createdAt: d.createdAt,
+                completedAt: d.completedAt,
+              ),
+            )
+            .toList(),
+      );
     } catch (e) {
       return Failure(AppFailure('Failed to get downloads: $e'));
     }
@@ -117,19 +208,22 @@ class DownloadRepositoryImpl implements DownloadRepository {
           .toList();
       if (download.isEmpty) return const Success(null);
       final d = download.first;
-      return Success(DownloadEntity(
-        id: d.id,
-        workId: d.workId,
-        workTitle: d.workTitle,
-        author: d.author,
-        progress: d.progress,
-        status: _mapStatus(d.status),
-        filePath: d.filePath,
-        downloadedChapters: d.downloadedChapters,
-        totalChapters: d.totalChapters,
-        createdAt: d.createdAt,
-        completedAt: d.completedAt,
-      ));
+      return Success(
+        DownloadEntity(
+          id: d.id,
+          workId: d.workId,
+          workTitle: d.workTitle,
+          author: d.author,
+          targetLanguage: d.targetLanguage,
+          progress: d.progress,
+          status: _mapStatus(d.status),
+          filePath: d.filePath,
+          downloadedChapters: d.downloadedChapters,
+          totalChapters: d.totalChapters,
+          createdAt: d.createdAt,
+          completedAt: d.completedAt,
+        ),
+      );
     } catch (e) {
       return Failure(AppFailure('Failed to get download status: $e'));
     }
@@ -145,7 +239,16 @@ class DownloadRepositoryImpl implements DownloadRepository {
           await file.delete();
         }
       }
-      await database.downloadsBox.delete(downloadId);
+      if (download != null &&
+          (downloadId == 'work:${download.workId}' ||
+              download.targetLanguage != null)) {
+        _jobs.remove(downloadId);
+        await database.removeEdition(downloadId);
+        await database.downloadsBox.delete(downloadId);
+        await database.removeWork(download.workId);
+      } else {
+        await database.downloadsBox.delete(downloadId);
+      }
       return const Success(null);
     } catch (e) {
       return Failure(AppFailure('Failed to delete download: $e'));
@@ -154,44 +257,30 @@ class DownloadRepositoryImpl implements DownloadRepository {
 
   @override
   Future<Result<void>> cancelDownload(String downloadId) async {
-    try {
-      await database.downloadsBox.delete(downloadId);
-      return const Success(null);
-    } catch (e) {
-      return Failure(AppFailure('Failed to cancel download: $e'));
-    }
+    final item = database.downloadsBox.get(downloadId);
+    if (item != null) _jobs.remove(downloadId);
+    await database.removeEdition(downloadId);
+    await database.downloadsBox.delete(downloadId);
+    return const Success(null);
   }
 
   @override
   Future<Result<void>> pauseDownload(String downloadId) async {
-    try {
-      final download = database.downloadsBox.get(downloadId);
-      if (download != null) {
-        await database.downloadsBox.put(
-          downloadId,
-          download.copyWith(status: DownloadStatus.paused),
-        );
-      }
-      return const Success(null);
-    } catch (e) {
-      return Failure(AppFailure('Failed to pause download: $e'));
-    }
+    final item = database.downloadsBox.get(downloadId);
+    if (item == null) return const Failure(AppFailure('Missing download'));
+    _jobs.remove(downloadId);
+    await database.downloadsBox.put(
+      downloadId,
+      item.copyWith(status: DownloadStatus.paused),
+    );
+    return const Success(null);
   }
 
   @override
   Future<Result<void>> resumeDownload(String downloadId) async {
-    try {
-      final download = database.downloadsBox.get(downloadId);
-      if (download != null) {
-        await database.downloadsBox.put(
-          downloadId,
-          download.copyWith(status: DownloadStatus.downloading),
-        );
-      }
-      return const Success(null);
-    } catch (e) {
-      return Failure(AppFailure('Failed to resume download: $e'));
-    }
+    final item = database.downloadsBox.get(downloadId);
+    if (item == null) return const Failure(AppFailure('Missing download'));
+    return downloadWork(item.workId, targetLanguage: item.targetLanguage);
   }
 
   @override
@@ -202,7 +291,8 @@ class DownloadRepositoryImpl implements DownloadRepository {
         return download?.status == DownloadStatus.completed;
       }).toList();
       for (final key in keys) {
-        await database.downloadsBox.delete(key);
+        final result = await deleteDownload(key as String);
+        if (result is Failure<void>) return result;
       }
       return const Success(null);
     } catch (e) {
@@ -212,11 +302,16 @@ class DownloadRepositoryImpl implements DownloadRepository {
 
   DownloadStatusEntity _mapStatus(DownloadStatus status) {
     switch (status) {
-      case DownloadStatus.pending: return DownloadStatusEntity.pending;
-      case DownloadStatus.downloading: return DownloadStatusEntity.downloading;
-      case DownloadStatus.completed: return DownloadStatusEntity.completed;
-      case DownloadStatus.failed: return DownloadStatusEntity.failed;
-      case DownloadStatus.paused: return DownloadStatusEntity.paused;
+      case DownloadStatus.pending:
+        return DownloadStatusEntity.pending;
+      case DownloadStatus.downloading:
+        return DownloadStatusEntity.downloading;
+      case DownloadStatus.completed:
+        return DownloadStatusEntity.completed;
+      case DownloadStatus.failed:
+        return DownloadStatusEntity.failed;
+      case DownloadStatus.paused:
+        return DownloadStatusEntity.paused;
     }
   }
 }

@@ -13,7 +13,6 @@ dependencies:
 
   # State Management
   flutter_riverpod: ^2.6.1
-  riverpod_annotation: ^2.6.1
 
   # Navigation
   go_router: ^14.8.1
@@ -29,20 +28,19 @@ dependencies:
   # Pinned: flutter_html 3.0.0 calls the internal top-level `matches()` from
   # html/src/query_selector.dart, which was removed in html 0.15.7.
   html: 0.15.6
-  ao3: ^0.0.33
+  # Módulo local basado en `ao3` 0.0.33 con parches propios (ver packages/ao3/README.md).
+  # Es una dependencia path directa, no un dependency_override, para que una
+  # limpieza de dependencias nunca sustituya el código modificado por el de pub.dev.
+  ao3_client:
+    path: packages/ao3
 
-  # Caching & Images
-  cached_network_image: ^3.4.1
-  flutter_cache_manager: ^3.4.1
+  crypto: ^3.0.7
 
   # UI Components
   flutter_animate: ^4.5.2
   flex_color_scheme: ^8.4.0
   flutter_html: ^3.0.0-beta.2
   shimmer: ^3.0.0
-  flutter_slidable: ^3.1.1
-  smooth_page_indicator: ^1.2.0+3
-  percent_indicator: ^4.2.4
 
   # Text & Typography
   google_fonts: ^6.2.1
@@ -50,11 +48,7 @@ dependencies:
   # Utilities
   intl: ^0.19.0
   path_provider: ^2.1.5
-  url_launcher: ^6.3.1
-  share_plus: ^10.1.4
   connectivity_plus: ^6.1.4
-  package_info_plus: ^8.3.0
-  device_info_plus: ^11.3.3
   uuid: ^4.5.3
 
   # Text-to-Speech
@@ -64,13 +58,10 @@ dependencies:
   flutter_local_notifications: ^18.0.1
 
   # File Management
-  permission_handler: ^11.3.1
   open_file: ^3.5.7
   flutter_inappwebview: ^6.1.5
 
 dependency_overrides:
-  ao3:
-    path: packages/ao3
   # Vendored to fix AGP 9.x: build.gradle used getDefaultProguardFile('proguard-android.txt').
   # Remove once flutter_inappwebview_android >= 1.2.0 is stable.
   flutter_inappwebview_android:

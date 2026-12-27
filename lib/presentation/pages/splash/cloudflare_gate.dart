@@ -1,3 +1,4 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:async';
 import 'dart:developer' as dev;
 import 'package:flutter/material.dart';
@@ -33,6 +34,12 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   String _statusText = 'Loading AO3...';
   int _cookiesFound = 0;
   Timer? _pollTimer;
+  Timer? _timeoutTimer;
+
+  /// El WebView se crea una sola vez: el polling de cookies no debe reconstruir
+  /// `InAppWebView` ni reenviar `initialUrlRequest`/`initialSettings`.
+  late final Widget _webView = _buildWebView();
+
   // Referencias capturadas mientras el widget está vivo: en dispose() NO se
   // puede usar `ref` (Riverpod lanza "Cannot use ref after disposed").
   WebViewService? _webViewService;
@@ -42,11 +49,27 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   void initState() {
     super.initState();
     _startPolling();
+    if (ref.read(databaseProvider).chaptersBox.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final networks = await Connectivity().checkConnectivity();
+        if (mounted && networks.contains(ConnectivityResult.none)) _offline();
+      });
+    }
+  }
+
+  void _offline() {
+    _pollTimer?.cancel();
+    _timeoutTimer?.cancel();
+    ref.read(gateActiveProvider.notifier).state = false;
+    context.go('/library');
   }
 
   void _startPolling() {
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) => _pollCookie());
-    Timer(const Duration(seconds: 90), () {
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 1200),
+      (_) => _pollCookie(),
+    );
+    _timeoutTimer = Timer(const Duration(seconds: 90), () {
       if (mounted && !_ready) {
         setState(() => _timeout = true);
         _pollTimer?.cancel();
@@ -60,7 +83,9 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     final jar = ds.session?.cookieJar;
     if (jar != null) {
       final n = await WebViewCookieSync.injectIntoDio(jar);
-      if (mounted) setState(() => _cookiesFound = n);
+      if (mounted && _cookiesFound != n) {
+        setState(() => _cookiesFound = n);
+      }
     }
     if (ds.userAgentNeedsSync) {
       final ua = await WebViewCookieSync.getWebViewUserAgent();
@@ -83,7 +108,9 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
         if (mounted) _continue();
       }
     } else {
-      if (mounted) setState(() => _cookiesFound = cookies.length);
+      if (mounted && _cookiesFound != cookies.length) {
+        setState(() => _cookiesFound = cookies.length);
+      }
     }
   }
 
@@ -121,7 +148,8 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     if (mounted) {
       setState(() {
         _manualDone = false;
-        _statusText = 'Still no cf_clearance cookie. Make sure the challenge is solved.';
+        _statusText =
+            'Still no cf_clearance cookie. Make sure the challenge is solved.';
       });
     }
   }
@@ -129,6 +157,7 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _timeoutTimer?.cancel();
     // Este widget es dueño del controller actual (su WebView fullscreen).
     // Solo se libera si el servicio SIGUE apuntando al nuestro: el dispose
     // puede correr después de que el host 1x1 atachó el suyo (traspaso
@@ -137,6 +166,32 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
     if (c != null) _webViewService?.detachController(c);
     super.dispose();
   }
+
+  Widget _buildWebView() => inapp.InAppWebView(
+    initialUrlRequest: inapp.URLRequest(
+      url: inapp.WebUri(WebViewCookieSync.ao3Origin),
+    ),
+    initialSettings: inapp.InAppWebViewSettings(
+      javaScriptEnabled: true,
+      domStorageEnabled: true,
+      supportZoom: false,
+      useWideViewPort: false,
+      useShouldOverrideUrlLoading: false,
+    ),
+    onWebViewCreated: (controller) {
+      // Este es EL controlador de la app durante el gate.
+      final service = ref.read(webViewServiceProvider);
+      _webViewService = service;
+      _ownController = controller;
+      service.attachController(controller);
+      ref.read(ao3RemoteDataSourceProvider).attachWebView(service);
+    },
+    onLoadStop: (controller, url) async {
+      dev.log('[CF Gate] Loaded: $url', name: 'ao3.debug');
+      ref.read(webViewServiceProvider).noteExternalLoadStop(url);
+      await _syncNow();
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -147,37 +202,19 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
           children: [
             // El WebView ocupa toda la pantalla menos la barra: scroll y taps
             // fluyen directo a él (sin Stack ni capas encima).
-            Expanded(
-              child: inapp.InAppWebView(
-                initialUrlRequest: inapp.URLRequest(url: inapp.WebUri(WebViewCookieSync.ao3Origin)),
-                initialSettings: inapp.InAppWebViewSettings(
-                  javaScriptEnabled: true,
-                  domStorageEnabled: true,
-                  supportZoom: false,
-                  useWideViewPort: false,
-                  useShouldOverrideUrlLoading: false,
-                ),
-                onWebViewCreated: (controller) {
-                  // Este es EL controlador de la app durante el gate.
-                  final service = ref.read(webViewServiceProvider);
-                  _webViewService = service;
-                  _ownController = controller;
-                  service.attachController(controller);
-                  ref.read(ao3RemoteDataSourceProvider).attachWebView(service);
-                },
-                onLoadStop: (controller, url) async {
-                  dev.log('[CF Gate] Loaded: $url', name: 'ao3.debug');
-                  ref.read(webViewServiceProvider).noteExternalLoadStop(url);
-                  await _syncNow();
-                },
-              ),
-            ),
+            Expanded(child: _webView),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: colorScheme.surface,
-                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 8, offset: const Offset(0, -2))],
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black26,
+                    blurRadius: 8,
+                    offset: const Offset(0, -2),
+                  ),
+                ],
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -188,21 +225,32 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                       children: [
                         Icon(Icons.check_circle, color: Colors.green, size: 20),
                         SizedBox(width: 8),
-                        Text('Connected! Entering app...', style: TextStyle(fontWeight: FontWeight.w600)),
+                        Text(
+                          'Connected! Entering app...',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ],
                     )
                   else ...[
                     Row(
                       children: [
                         if (!_timeout && !_manualDone)
-                          const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                        if (!_timeout && !_manualDone) const SizedBox(width: 12),
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        if (!_timeout && !_manualDone)
+                          const SizedBox(width: 12),
                         Expanded(
                           child: Text(
                             _timeout
                                 ? 'Cloudflare challenge not detected. Try refreshing the page.'
                                 : _statusText,
-                            style: TextStyle(color: _timeout ? Colors.orange : null, fontSize: 13),
+                            style: TextStyle(
+                              color: _timeout ? Colors.orange : null,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
                       ],
@@ -210,10 +258,21 @@ class _CloudflareGatePageState extends ConsumerState<CloudflareGatePage> {
                     if (_cookiesFound > 0)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
-                        child: Text('Cookies: $_cookiesFound found (polling for cf_clearance...)',
-                            style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+                        child: Text(
+                          'Cookies: $_cookiesFound found (polling for cf_clearance...)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey[600],
+                          ),
+                        ),
                       ),
                     const SizedBox(height: 10),
+                    if (ref.read(databaseProvider).chaptersBox.isNotEmpty)
+                      TextButton.icon(
+                        icon: const Icon(Icons.offline_pin_outlined),
+                        label: const Text('Read offline'),
+                        onPressed: _offline,
+                      ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [

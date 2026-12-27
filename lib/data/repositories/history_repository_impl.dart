@@ -10,22 +10,30 @@ class HistoryRepositoryImpl implements HistoryRepository {
   HistoryRepositoryImpl({required this.database});
 
   @override
-  Future<Result<List<ReadingHistoryEntity>>> getReadingHistory({int limit = 50}) async {
+  Future<Result<List<ReadingHistoryEntity>>> getReadingHistory({
+    int limit = 50,
+  }) async {
     try {
       var histories = database.readingHistoryBox.values.toList();
       histories.sort((a, b) => b.lastReadAt.compareTo(a.lastReadAt));
       if (limit > 0 && histories.length > limit) {
         histories = histories.take(limit).toList();
       }
-      return Success(histories.map((h) => ReadingHistoryEntity(
-        id: h.id,
-        workId: h.workId,
-        workTitle: h.workTitle,
-        chapterNumber: h.chapterNumber,
-        scrollPosition: h.scrollPosition,
-        lastReadAt: h.lastReadAt,
-        completed: h.completed,
-      )).toList());
+      return Success(
+        histories
+            .map(
+              (h) => ReadingHistoryEntity(
+                id: h.id,
+                workId: h.workId,
+                workTitle: h.workTitle,
+                chapterNumber: h.chapterNumber,
+                scrollPosition: h.scrollPosition,
+                lastReadAt: h.lastReadAt,
+                completed: h.completed,
+              ),
+            )
+            .toList(),
+      );
     } catch (e) {
       return Failure(AppFailure('Failed to get reading history: $e'));
     }
@@ -55,21 +63,25 @@ class HistoryRepositoryImpl implements HistoryRepository {
   @override
   Future<Result<ReadingHistoryEntity?>> getReadingProgress(int workId) async {
     try {
-      final entry = database.readingHistoryBox.values
-          .where((h) => h.workId == workId)
-          .toList()
-          ..sort((a, b) => b.lastReadAt.compareTo(a.lastReadAt));
-      if (entry.isEmpty) return const Success(null);
-      final h = entry.first;
-      return Success(ReadingHistoryEntity(
-        id: h.id,
-        workId: h.workId,
-        workTitle: h.workTitle,
-        chapterNumber: h.chapterNumber,
-        scrollPosition: h.scrollPosition,
-        lastReadAt: h.lastReadAt,
-        completed: h.completed,
-      ));
+      ReadingHistoryModel? h;
+      for (final item in database.readingHistoryBox.values) {
+        if (item.workId == workId &&
+            (h == null || item.lastReadAt.isAfter(h.lastReadAt))) {
+          h = item;
+        }
+      }
+      if (h == null) return const Success(null);
+      return Success(
+        ReadingHistoryEntity(
+          id: h.id,
+          workId: h.workId,
+          workTitle: h.workTitle,
+          chapterNumber: h.chapterNumber,
+          scrollPosition: h.scrollPosition,
+          lastReadAt: h.lastReadAt,
+          completed: h.completed,
+        ),
+      );
     } catch (e) {
       return Failure(AppFailure('Failed to get reading progress: $e'));
     }

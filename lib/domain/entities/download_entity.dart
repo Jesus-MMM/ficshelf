@@ -5,6 +5,7 @@ class DownloadEntity {
   final int workId;
   final String? workTitle;
   final String? author;
+  final String? targetLanguage;
   final double progress;
   final DownloadStatusEntity status;
   final String? filePath;
@@ -18,6 +19,7 @@ class DownloadEntity {
     required this.workId,
     this.workTitle,
     this.author,
+    this.targetLanguage,
     this.progress = 0,
     this.status = DownloadStatusEntity.pending,
     this.filePath,

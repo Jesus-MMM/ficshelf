@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../providers/favorite_updates.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/ui_constants.dart';
@@ -58,7 +59,7 @@ const librarySections = <LibrarySection>[
     title: 'Bookmarks',
     icon: Icons.bookmark_rounded,
     color: AppColors.primary,
-    description: 'Bookmarks synced from your AO3 account',
+    description: 'Bookmarks on this device',
     isBookmarks: true,
   ),
   LibrarySection(
@@ -123,6 +124,10 @@ class LibraryPage extends ConsumerWidget {
               ..invalidate(libraryItemsProvider)
               ..invalidate(favoritesProvider)
               ..invalidate(bookmarksProvider);
+            final message = await ref.read(favoriteUpdatesProvider).check();
+            if (context.mounted && message != null) {
+              context.showSnackBar(message);
+            }
           },
           child: ListView(
             padding: const EdgeInsets.only(bottom: UiConstants.spaceXxl),
@@ -134,12 +139,23 @@ class LibraryPage extends ConsumerWidget {
                   UiConstants.pagePadding,
                   0,
                 ),
-                child: Text(
-                  'Library',
-                  style: AppTypography.display(
-                    fontSize: 26,
-                    color: context.colorScheme.onSurface,
-                  ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Library',
+                        style: AppTypography.display(
+                          fontSize: 26,
+                          color: context.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Downloads',
+                      icon: const Icon(Icons.download_done_rounded),
+                      onPressed: () => context.push('/downloads'),
+                    ),
+                  ],
                 ),
               ),
               Padding(
@@ -264,7 +280,7 @@ class _BookmarksShelf extends ConsumerWidget {
             return const AppEmptyView(
               icon: Icons.bookmark_rounded,
               title: 'No bookmarks',
-              message: 'Bookmarks appear here once your AO3 session is loaded.',
+              message: 'Save your position from the reader.',
             );
           }
           return RefreshIndicator(
@@ -300,7 +316,16 @@ class _BookmarkTile extends ConsumerWidget {
         icon: const Icon(Icons.delete_outline_rounded),
         onPressed: () => _remove(context, ref),
       ),
-      onTap: () => context.push('/work/${bookmark.workId}'),
+      onTap: () {
+        final parts = bookmark.id.split(':');
+        if (parts.length == 4 && parts.first == 'position') {
+          context.push(
+            '/reader/${bookmark.workId}/${parts[2]}?offset=${parts[3]}',
+          );
+        } else {
+          context.push('/work/${bookmark.workId}');
+        }
+      },
     );
   }
 

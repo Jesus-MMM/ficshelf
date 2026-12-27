@@ -46,6 +46,8 @@ class HomeView extends ConsumerWidget {
             );
     }
 
+    final suggestions =
+        ref.watch(recommendationsProvider).valueOrNull ?? const <WorkEntity>[];
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -125,6 +127,16 @@ class HomeView extends ConsumerWidget {
             ),
           ),
           SliverToBoxAdapter(child: _FavoritesRail(works: state.favorites)),
+        ],
+        if (suggestions.isNotEmpty) ...[
+          const SliverToBoxAdapter(
+            child: SectionHeader(
+              title: 'Based on your favorites',
+              subtitle: 'Unread works from your saved cache',
+              padding: EdgeInsets.all(16),
+            ),
+          ),
+          SliverToBoxAdapter(child: _FavoritesRail(works: suggestions)),
         ],
         if (state.recentHistory.isNotEmpty) ...[
           const SliverToBoxAdapter(

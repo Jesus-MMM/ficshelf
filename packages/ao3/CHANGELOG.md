@@ -1,3 +1,20 @@
+## 0.0.33+1
+
+Módulo local `ao3_client`, basado en `ao3` 0.0.33 de pub.dev (ver `README.md`).
+Renombrado y declarado como dependencia `path` directa de `ficshelf` sin
+`dependency_overrides` para proteger los parches locales.
+
+- `session.dart`: `setUserAgent`, timeouts, login por body con `LoginError`,
+  comprobación de `user_credentials`, `getAuthenticityToken` defensivo y `await`
+  en `getSubscriptions`/`getBookmarks`.
+- `requester.dart`: timeouts y `validateStatus` amplio.
+- `search.dart`: inyección de `fetchHtml` para WebView/Cloudflare y manejo de
+  errores de Cloudflare.
+- `work.dart`: `datePublished` con setter, `reload(html:)`, `loadChapters` sin
+  duplicados y parseo defensivo de fechas.
+- `common.dart`: `datePublished` en resultados de búsqueda y campos opcionales
+  sin `!`.
+
 ## 0.0.1
 
 - Initial version.
