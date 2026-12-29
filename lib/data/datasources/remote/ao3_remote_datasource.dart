@@ -8,6 +8,7 @@ import '../../models/work_model.dart';
 import '../../models/chapter_model.dart';
 import '../../../core/errors/exceptions.dart';
 import '../../../core/services/webview_service.dart';
+import 'ao3_catalog.dart';
 
 class Ao3RemoteDataSource {
   ao3.GuestSession? _session;
@@ -595,11 +596,41 @@ class Ao3RemoteDataSource {
           ? 'No results found'
           : e.toString().contains('cf-browser-verification') ||
                 e.toString().contains('525')
-          ? 'AO3 blocked the request. Complete the Cloudflare challenge on the previous screen and try again.'
+          ? 'Check the AO3 connection in Profile, then try again.'
           : 'Search failed. Try again later.';
       dev.log('[AO3 Search] ERROR: $e', name: 'ao3.debug');
       throw NetworkException(msg, code: 'SEARCH_ERROR');
     }
+  }
+
+  Future<CatalogPage> catalog(String path) async {
+    if (path != '/media' &&
+        !isMediumPath(path) &&
+        !path.startsWith('/tags/search?')) {
+      throw ArgumentError.value(path);
+    }
+    final url = 'https://archiveofourown.org$path';
+    final web = _webViewService;
+    final String html;
+    if (web != null && web.isAvailable) {
+      html = await web.fetchHtml(
+        url,
+        diagnostics: false,
+        timeout: const Duration(seconds: 60),
+      );
+    } else {
+      final response = await ao3.Requester(
+        -1,
+        60,
+      ).request(url, session: session);
+      if (response.statusCode != 200) {
+        throw NetworkException(
+          'AO3 returned ${response.statusCode}. Try again later.',
+        );
+      }
+      html = response.data.toString();
+    }
+    return compute(parseCatalog, (path: path, html: html));
   }
 
   Future<List<String>> suggestions(String field, String term) async {

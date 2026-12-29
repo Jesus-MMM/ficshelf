@@ -58,23 +58,48 @@ class TranslationRemoteDataSource {
     var detectedSource = config.isSourceKnown ? config.sourceLanguage : null;
     final translated = <String>[];
 
-    for (final batch in batches) {
+    Future<void> translateBatch(HtmlTranslationBatch batch, int depth) async {
+      await beforeBatch?.call();
+      final response = await client.translate(
+        text: beforeBatch == null ? batch.payload : batch.downloadPayload,
+        sourceLanguage: config.sourceLanguage,
+        targetLanguage: config.targetLanguage,
+      );
+      Dbg.log(
+        'TRACE tr: ${batch.items.length} piece(s) '
+        '${config.sourceLanguage}->${config.targetLanguage} -> '
+        '${response.text.length} chars',
+      );
       try {
-        await beforeBatch?.call();
-        final response = await client.translate(
-          text: batch.payload,
-          sourceLanguage: config.sourceLanguage,
-          targetLanguage: config.targetLanguage,
-        );
-        Dbg.log(
-          'TRACE tr: ${batch.items.length} piece(s) '
-          '${config.sourceLanguage}->${config.targetLanguage} -> '
-          '${response.text.length} chars',
-        );
-        detectedSource ??= response.detectedSource;
         translated.addAll(
           batch.read(response.text, strict: beforeBatch != null),
         );
+        detectedSource ??= response.detectedSource;
+      } on FormatException {
+        // Si el proveedor mezcla u omite marcadores, volver a pedir sólo
+        // este lote. No repetir errores de red, cuota o configuración.
+        if (batch.items.length < 2 || depth >= 6) rethrow;
+        final mid = batch.items.length ~/ 2;
+        await translateBatch(
+          HtmlTranslationBatch(
+            items: batch.items.sublist(0, mid),
+            startIndex: batch.startIndex,
+          ),
+          depth + 1,
+        );
+        await translateBatch(
+          HtmlTranslationBatch(
+            items: batch.items.sublist(mid),
+            startIndex: batch.startIndex + mid,
+          ),
+          depth + 1,
+        );
+      }
+    }
+
+    for (final batch in batches) {
+      try {
+        await translateBatch(batch, 0);
       } catch (error) {
         if (beforeBatch != null) rethrow;
         // Un lote que falla no tira el capítulo: se conserva su texto original

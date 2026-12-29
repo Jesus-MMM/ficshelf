@@ -184,26 +184,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }
 }
 
-/// Marca de la app: el mismo lenguaje visual que el resto de pantallas, sin
-/// degradados inventados.
 class _BrandMark extends StatelessWidget {
   const _BrandMark();
 
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Container(
+      child: Image.asset(
+        'assets/images/logo.png',
         width: 80,
         height: 80,
-        decoration: BoxDecoration(
-          color: context.colorScheme.primary,
-          borderRadius: BorderRadius.circular(UiConstants.dialogBorderRadius),
-        ),
-        child: Icon(
-          Icons.auto_stories_rounded,
-          size: 34,
-          color: context.colorScheme.onPrimary,
-        ),
+        excludeFromSemantics: true,
       ),
     );
   }

@@ -8,6 +8,7 @@ import '../../../core/theme/typography.dart';
 import '../../../core/utils/text_utils.dart';
 import '../../../domain/entities/user_entity.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/webview_provider.dart';
 import '../../providers/database_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/history_provider.dart';
@@ -38,6 +39,20 @@ class ProfilePage extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           ResponsiveContent(child: _IdentityCard(user: user)),
+          ResponsiveContent(
+            child: ListTile(
+              leading: const Icon(Icons.verified_user_outlined),
+              title: const Text('AO3 connection'),
+              subtitle: Text(switch (ref.watch(accessProvider).status) {
+                Ao3Access.checking => 'Checking…',
+                Ao3Access.available => 'Connected',
+                Ao3Access.interaction => 'Confirmation required',
+                Ao3Access.unavailable => 'Could not confirm access',
+              }),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () => context.push('/cloudflare-gate'),
+            ),
+          ),
           const SizedBox(height: UiConstants.sectionPadding),
           ResponsiveContent(child: const SectionHeader(title: 'Library')),
           ResponsiveContent(child: Card(child: _LibraryLinks())),

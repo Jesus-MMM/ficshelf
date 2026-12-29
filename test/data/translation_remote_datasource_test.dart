@@ -97,6 +97,32 @@ void main() {
   );
 
   group('TranslationRemoteDataSource.translateChapter', () {
+    test('offline download splits a damaged batch and preserves node order', () async {
+      final sent = <RequestOptions>[];
+      final http = Dio();
+      http.httpClientAdapter = _StubAdapter((request) {
+        final payload = request.queryParameters['q'] as String;
+        return ResponseBody.fromString(
+          jsonEncode(googleAnswer(payload.startsWith('[1]') ? '[1] Hello' : payload)),
+          200,
+          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+        );
+      }, sent);
+      var checks = 0;
+      final source = TranslationRemoteDataSource(
+        http: http,
+        beforeBatch: () async { checks++; },
+      );
+      final result = await source.translateChapter(
+        chapterNumber: 1,
+        html: '<p>Hello <em>world</em></p>',
+        config: google,
+      );
+      expect(result.html, '<p>Hola <em>mundo</em></p>');
+      expect(checks, 3);
+      expect(sent, hasLength(3));
+    });
+
     test('translates the text of every node and keeps the markup', () async {
       final sent = <RequestOptions>[];
       final dataSource = TranslationRemoteDataSource(http: fakeGoogle(log: sent));

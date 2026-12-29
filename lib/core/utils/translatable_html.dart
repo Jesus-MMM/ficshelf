@@ -37,12 +37,20 @@ class HtmlTranslationBatch {
   final int startIndex;
 
   /// Texto que se manda al proveedor.
-  String get payload => items.length == 1
+  String get payload => _payload(false);
+
+  // Un solo renglón por fragmento para las ediciones sin conexión.
+  String get downloadPayload => _payload(true);
+
+  String _payload(bool normalize) => items.length == 1
       ? items.first.text
       : items
             .asMap()
             .entries
-            .map((entry) => '[${entry.key + 1}] ${entry.value.text}')
+            .map(
+              (entry) =>
+                  '[${entry.key + 1}] ${normalize ? entry.value.text.trim().replaceAll(RegExp(r"[\r\n]+"), " ") : entry.value.text}',
+            )
             .join('\n');
 
   /// Reparte lo que respondió el proveedor entre los trozos de este lote.
@@ -59,6 +67,37 @@ class HtmlTranslationBatch {
       return [text.isEmpty ? items.first.text : text];
     }
 
+    if (strict) {
+      // Algunos proveedores unen líneas o parten un párrafo. Usar todos los
+      // marcadores consecutivos, sin descartar texto entre ellos.
+      final markers = RegExp(r'\[\s*(\d+)\s*\]').allMatches(response).toList();
+      if (markers.isEmpty) {
+        final lines = const LineSplitter()
+            .convert(response)
+            .map((line) => line.trim())
+            .where((line) => line.isNotEmpty)
+            .toList();
+        if (lines.length != items.length) {
+          throw const FormatException('Incomplete translation');
+        }
+        return lines;
+      } else {
+        if (markers.length != items.length ||
+            response.substring(0, markers.first.start).trim().isNotEmpty) {
+          throw const FormatException('Incomplete translation');
+        }
+        return List.generate(items.length, (i) {
+          final end = i + 1 < markers.length
+              ? markers[i + 1].start
+              : response.length;
+          final text = response.substring(markers[i].end, end).trim();
+          if (int.tryParse(markers[i][1]!) != i + 1 || text.isEmpty) {
+            throw const FormatException('Invalid translation fragment');
+          }
+          return text;
+        });
+      }
+    }
     final byIndex = <int, String>{};
     for (final line in const LineSplitter().convert(response)) {
       if (line.trim().isEmpty) continue;
@@ -67,9 +106,6 @@ class HtmlTranslationBatch {
       final index = int.tryParse(match.group(1) ?? '');
       if (index == null || index < 1 || index > items.length) continue;
       byIndex[index] = match.group(2) ?? '';
-    }
-    if (strict && byIndex.values.any((v) => v.trim().isEmpty)) {
-      throw const FormatException('Empty translation fragment');
     }
     if (byIndex.length == items.length) {
       return [for (var i = 1; i <= items.length; i++) byIndex[i] ?? ''];
@@ -86,7 +122,6 @@ class HtmlTranslationBatch {
       return [for (var i = 0; i < items.length; i++) lines[i].trim()];
     }
 
-    if (strict) throw const FormatException('Incomplete translation');
     // Forma irreconocible: se conserva el original de este lote en vez de
     // escribir texto arbitrario dentro del capítulo.
     return [for (final item in items) item.text];

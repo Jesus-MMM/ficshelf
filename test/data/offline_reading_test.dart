@@ -208,9 +208,13 @@ void main() {
     wifi = false;
     expect(await downloads.downloadWork(42), isA<Failure<void>>());
     expect(source.requests, 0);
+    await Hive.close();
+    await open();
+    expect(db.downloadsBox.get('work:42')!.failureReason, 'Wi-Fi required');
     wifi = true;
     await db.storeChapter(ChapterModel(workId: 42, number: 1, text: 'saved'));
     expect(await downloads.resumeDownload('work:42'), isA<Success<void>>());
+    expect(db.downloadsBox.get('work:42')!.failureReason, isNull);
     expect(source.requests, 1);
     expect(db.downloadsBox.length, 1);
   });

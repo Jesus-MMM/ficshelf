@@ -10,6 +10,8 @@ import '../../../domain/entities/work_entity.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/history_provider.dart';
 import '../../providers/home_provider.dart';
+import '../../providers/session_setup_provider.dart';
+import '../../providers/webview_provider.dart';
 import '../../widgets/common/app_states.dart';
 import '../../widgets/common/responsive_content.dart';
 import '../../widgets/common/section_header.dart';
@@ -190,14 +192,20 @@ class HomeView extends ConsumerWidget {
   }
 }
 
-class _Greeting extends StatelessWidget {
+class _Greeting extends ConsumerWidget {
   const _Greeting({required this.isAuthenticated});
 
   final bool isAuthenticated;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = context.theme;
+    final access = ref.watch(accessProvider).status;
+    final setupFailed =
+        ref.watch(sessionSetupProvider).status == SessionSetupStatus.error;
+    final connected = !setupFailed && access == Ao3Access.available;
+    final checking = !setupFailed && access == Ao3Access.checking;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         UiConstants.pagePadding,
@@ -207,14 +215,35 @@ class _Greeting extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.auto_stories_rounded,
-            color: theme.colorScheme.primary,
-            size: 28,
+          Image.asset(
+            'assets/images/logo.png',
+            width: 32,
+            height: 32,
+            excludeFromSemantics: true,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text('FicShelf', style: theme.textTheme.displayMedium),
+          ),
+          IconButton(
+            tooltip: connected
+                ? 'AO3 connected'
+                : checking
+                ? 'Checking AO3…'
+                : 'Confirm AO3 manually',
+            onPressed: () => context.push('/cloudflare-gate'),
+            icon: Icon(
+              connected
+                  ? Icons.cloud_done_rounded
+                  : checking
+                  ? Icons.cloud_queue_rounded
+                  : Icons.cloud_off_rounded,
+              color: connected
+                  ? context.palette.success
+                  : checking
+                  ? context.palette.info
+                  : context.palette.warning,
+            ),
           ),
           IconButton.filledTonal(
             icon: const Icon(Icons.download_outlined),

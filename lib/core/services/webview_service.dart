@@ -3,9 +3,12 @@ import 'dart:developer' as dev;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../utils/trace.dart';
+import 'ao3_access.dart';
+import '../errors/exceptions.dart';
 
 class WebViewService extends ChangeNotifier {
   InAppWebViewController? _controller;
+  void Function(String url)? onInteractionRequired;
   bool _initialized = false;
 
   /// Disponibilidad real del WebView (controller atachado y vivo). La UI lo
@@ -87,7 +90,9 @@ class WebViewService extends ChangeNotifier {
     Duration timeout = const Duration(seconds: 30),
     bool diagnostics = true,
   }) {
-    return _runSerialized(() => _fetchHtmlInternal(url, timeout: timeout, diagnostics: diagnostics));
+    return _runSerialized(
+      () => _fetchHtmlInternal(url, timeout: timeout, diagnostics: diagnostics),
+    );
   }
 
   Future<String> _fetchHtmlInternal(
@@ -103,7 +108,10 @@ class WebViewService extends ChangeNotifier {
       throw Exception('WebViewService has no attached controller');
     }
 
-    dev.log('[WebViewService] fetchHtml: navigating to $url', name: 'ao3.debug');
+    dev.log(
+      '[WebViewService] fetchHtml: navigating to $url',
+      name: 'ao3.debug',
+    );
 
     // Carga NATIVA y secuencial con completer POR-REQUEST: sólo esta carga
     // (o una notificación externa coincidente) resuelve el futuro. La versión
@@ -119,7 +127,10 @@ class WebViewService extends ChangeNotifier {
       await loadDone.future.timeout(timeout);
       Dbg.log('TRACE wvs: onLoadStop received');
     } on TimeoutException {
-      dev.log('[WebViewService] TIMEOUT waiting for page load', name: 'ao3.debug');
+      dev.log(
+        '[WebViewService] TIMEOUT waiting for page load',
+        name: 'ao3.debug',
+      );
       throw Exception('WebView page load timed out');
     } catch (e) {
       dev.log('[WebViewService] Error during load: $e', name: 'ao3.debug');
@@ -132,46 +143,39 @@ class WebViewService extends ChangeNotifier {
     // aportan y encadenan segundos por capítulo.
     await Future.delayed(const Duration(milliseconds: 300));
 
-    // Espera activa acotada por si la página recibida es un reto de
-    // Cloudflare: se espera a que se resuelva (máx. 10s), no hasta agotar el
-    // timeout completo.
-    if (await _isChallengePage(controller)) {
-      dev.log('[WebViewService] Cloudflare challenge/loading detected, waiting...', name: 'ao3.debug');
-      const challengeDeadline = Duration(seconds: 10);
-      final deadline = DateTime.now().add(challengeDeadline);
-      while (DateTime.now().isBefore(deadline)) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        final resolved = !(await _isChallengePage(controller));
-        if (resolved) break;
-      }
-    }
-
     Dbg.log('TRACE wvs: getHtml start');
     final html = await controller.getHtml();
     Dbg.log('TRACE wvs: getHtml end');
     final result = html ?? '';
+    final challenge =
+        classifyAccess(status: 200, html: result) == Ao3Access.interaction;
+    // Read visibility only: no click, consent or form submission on behalf of the reader.
+    final notice = await controller.evaluateJavascript(
+      source:
+          r"""Array.from(document.querySelectorAll('#tos_prompt, #tos-agreement, #main .caution a[href*="view_adult"]')).some(e=>e.getClientRects().length>0 && getComputedStyle(e).visibility==='visible')""",
+    );
+    if (challenge || notice == true) {
+      onInteractionRequired?.call(url);
+      throw NetworkException(
+        'Open AO3 verification, then try again.',
+        code: 'AO3_VERIFICATION',
+      );
+    }
     Dbg.log('TRACE wvs: returning ${result.length} chars');
 
-    dev.log('[WebViewService] HTML length: ${result.length}', name: 'ao3.debug');
+    dev.log(
+      '[WebViewService] HTML length: ${result.length}',
+      name: 'ao3.debug',
+    );
     return result;
-  }
-
-  Future<bool> _isChallengePage(InAppWebViewController controller) async {
-    try {
-      final challenge = await controller.evaluateJavascript(
-        source:
-            "document.readyState !== 'complete' || /Just a moment|Checking your browser|challenge-platform/.test(document.documentElement.innerHTML.substring(0, 4000))",
-      );
-      return challenge == true;
-    } catch (_) {
-      return false;
-    }
   }
 
   Future<String> getCookieString() async {
     if (!isAvailable) return '';
     try {
-      final result = await _controller!.evaluateJavascript(source: 'document.cookie');
+      final result = await _controller!.evaluateJavascript(
+        source: 'document.cookie',
+      );
       return result?.toString() ?? '';
     } catch (e) {
       dev.log('[WebViewService] Failed to get cookies: $e', name: 'ao3.debug');

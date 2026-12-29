@@ -7,6 +7,9 @@ import '../../widgets/common/app_states.dart';
 import '../../widgets/common/shimmer_loading.dart';
 import '../../widgets/common/skeletons.dart';
 import 'home_view.dart';
+import 'package:go_router/go_router.dart';
+import '../../providers/webview_provider.dart';
+import '../../providers/session_setup_provider.dart';
 
 /// Inicio.
 ///
@@ -20,28 +23,66 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final homeAsync = ref.watch(homeProvider);
+    final access = ref.watch(accessProvider).status;
+    final setup = ref.watch(sessionSetupProvider);
+    final setupFailed = setup.status == SessionSetupStatus.error;
+    final needsManual =
+        setupFailed ||
+        access == Ao3Access.interaction ||
+        access == Ao3Access.unavailable;
 
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: RefreshIndicator(
-          onRefresh: () async {
-            // Hay que invalidar las fuentes, no sólo el provider de la
-            // pantalla: sus futures ya están resueltos y se reutilizarían.
-            ref
-              ..invalidate(favoritesProvider)
-              ..invalidate(readingHistoryProvider)
-              ..invalidate(continueReadingProvider)
-              ..invalidate(homeProvider);
-          },
-          child: homeAsync.when(
-            loading: () => const HomeSkeleton(),
-            error: (error, _) => AppErrorView(
-              error: error,
-              onRetry: () => ref.invalidate(homeProvider),
+        child: Column(
+          children: [
+            if (needsManual)
+              ListTile(
+                leading: Icon(
+                  setupFailed || access == Ao3Access.interaction
+                      ? Icons.verified_user_outlined
+                      : Icons.cloud_off_rounded,
+                ),
+                title: const Text('Confirm AO3 manually'),
+                subtitle: Text(
+                  setupFailed
+                      ? (setup.message ??
+                            'Open AO3 to finish the confirmation yourself.')
+                      : switch (access) {
+                          Ao3Access.interaction =>
+                            'Confirmation required · Downloads still available',
+                          Ao3Access.unavailable =>
+                            'Could not confirm access · Downloads still available',
+                          _ => 'Open AO3 to confirm access manually',
+                        },
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.open_in_new),
+                onTap: () => context.push('/cloudflare-gate'),
+              ),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () async {
+                  // Hay que invalidar las fuentes, no sólo el provider de la
+                  // pantalla: sus futures ya están resueltos y se reutilizarían.
+                  ref
+                    ..invalidate(favoritesProvider)
+                    ..invalidate(readingHistoryProvider)
+                    ..invalidate(continueReadingProvider)
+                    ..invalidate(homeProvider);
+                },
+                child: homeAsync.when(
+                  loading: () => const HomeSkeleton(),
+                  error: (error, _) => AppErrorView(
+                    error: error,
+                    onRetry: () => ref.invalidate(homeProvider),
+                  ),
+                  data: (state) => HomeView(state: state),
+                ),
+              ),
             ),
-            data: (state) => HomeView(state: state),
-          ),
+          ],
         ),
       ),
     );

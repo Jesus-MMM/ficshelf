@@ -6,6 +6,7 @@ class DownloadModel {
   final String? workTitle;
   final String? author;
   final String? targetLanguage;
+  final String? failureReason;
   final double progress;
   final DownloadStatus status;
   final String? filePath;
@@ -20,6 +21,7 @@ class DownloadModel {
     this.workTitle,
     this.author,
     this.targetLanguage,
+    this.failureReason,
     this.progress = 0,
     this.status = DownloadStatus.pending,
     this.filePath,
@@ -35,6 +37,7 @@ class DownloadModel {
     'workTitle': workTitle,
     'author': author,
     'targetLanguage': targetLanguage,
+    'failureReason': failureReason,
     'progress': progress,
     'status': status.name,
     'filePath': filePath,
@@ -50,6 +53,7 @@ class DownloadModel {
     workTitle: json['workTitle'] as String?,
     author: json['author'] as String?,
     targetLanguage: json['targetLanguage'] as String?,
+    failureReason: json['failureReason'] as String?,
     progress: (json['progress'] as num?)?.toDouble() ?? 0,
     status: DownloadStatus.values.firstWhere(
       (e) => e.name == json['status'],
@@ -73,6 +77,7 @@ class DownloadModel {
     String? author,
     double? progress,
     DownloadStatus? status,
+    String? failureReason,
     String? filePath,
     int? downloadedChapters,
     int? totalChapters,
@@ -84,6 +89,9 @@ class DownloadModel {
     workTitle: workTitle ?? this.workTitle,
     author: author ?? this.author,
     targetLanguage: targetLanguage,
+    failureReason: (status ?? this.status) == DownloadStatus.failed
+        ? failureReason ?? this.failureReason
+        : null,
     progress: progress ?? this.progress,
     status: status ?? this.status,
     filePath: filePath ?? this.filePath,

@@ -1,26 +1,87 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/services/webview_service.dart';
 import '../../core/utils/webview_cookie_sync.dart';
 import 'database_provider.dart';
+import 'auth_provider.dart';
+import '../../data/datasources/remote/ao3_remote_datasource.dart';
+import '../../core/services/ao3_access.dart';
+export '../../core/services/ao3_access.dart' show Ao3Access;
 
 final webViewServiceProvider = Provider<WebViewService>((ref) {
-  return WebViewService();
+  return WebViewService()
+    ..onInteractionRequired = (url) =>
+        ref.read(accessProvider.notifier).requireInteraction(url);
 });
 
-/// Estado del gate de Cloudflare / contenido adulto.
-///
-/// `true` (arranque): el WebView a pantalla completa vive DENTRO de la página
-/// del gate (misma ruta, Column: WebView + barra) — garantía absoluta de que
-/// los gestos (scroll/taps del challenge) llegan al WebView sin capas en medio.
-///
-/// `false`: gate completado. Esta página se desmonta y [AppWebViewHost] monta
-/// el WebView en la raíz en modo 1x1 como fallback de red. La instancia se
-/// recrea, pero NO la sesión: las cookies (cf_clearance, view_adult) viven en
-/// el almacén nativo del SO (CookieManager en Android / WKWebsiteDataStore en
-/// iOS), compartido por todas las instancias.
-final gateActiveProvider = StateProvider<bool>((ref) => true);
+class AccessState {
+  const AccessState(this.status, {this.path = '/'});
+  final Ao3Access status;
+  final String path;
+}
+
+final accessProvider = StateNotifierProvider<AccessNotifier, AccessState>(
+  (ref) => AccessNotifier(ref),
+);
+
+class AccessNotifier extends StateNotifier<AccessState> {
+  AccessNotifier(this.ref) : super(const AccessState(Ao3Access.checking));
+  final Ref ref;
+  int _revision = 0;
+  void requireInteraction(String url) {
+    final path = verificationPath(url);
+    _revision++;
+    if (state.status != Ao3Access.interaction || state.path != path) {
+      state = AccessState(Ao3Access.interaction, path: path);
+    }
+  }
+
+  Future<void> check() async {
+    final revision = ++_revision;
+    final path = state.path;
+    if (state.status != Ao3Access.interaction) {
+      state = AccessState(Ao3Access.checking, path: path);
+    }
+    final ds = ref.read(ao3RemoteDataSourceProvider);
+    try {
+      await syncBrowserSession(ds);
+      if (!mounted || revision != _revision) return;
+      final session = ds.session;
+      if (session == null) throw StateError('No session');
+      final response = await session
+          .get(WebViewCookieSync.ao3Origin + path, followRedirects: false)
+          .timeout(const Duration(seconds: 6));
+      if (!mounted || revision != _revision) return;
+      final status = classifyAccess(
+        status: response.statusCode ?? 0,
+        html: response.data?.toString() ?? '',
+        mitigation: response.headers.value('cf-mitigated'),
+      );
+      state = AccessState(
+        status,
+        path: status == Ao3Access.available ? '/' : path,
+      );
+      if (status == Ao3Access.available && !ds.isAuthenticated) {
+        unawaited(ref.read(authStateProvider.notifier).checkAuth());
+      }
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        state = AccessState(Ao3Access.unavailable, path: path);
+      }
+    }
+  }
+}
+
+Future<void> syncBrowserSession(Ao3RemoteDataSource ds) async {
+  final jar = ds.session?.cookieJar;
+  if (jar != null) await WebViewCookieSync.injectIntoDio(jar);
+  if (ds.userAgentNeedsSync) {
+    final ua = await WebViewCookieSync.getWebViewUserAgent();
+    if (ua != null && ua.isNotEmpty) await ds.setUserAgent(ua);
+  }
+}
 
 /// true cuando hay un controller de WebView vivo atachado al servicio. Solo
 /// informativo (el fallback lo comprueba antes de usarse); NINGUNA UI se
@@ -35,7 +96,7 @@ final webViewReadyProvider = Provider<bool>((ref) {
 });
 
 /// WebView en modo "sesión en segundo plano" (1x1), montado en la raíz
-/// (`app.dart`) SOLO cuando el gate ya pasó. No se usa Opacity 0 porque
+/// (`app.dart`), independiente de la verificación manual. No se usa Opacity 0 porque
 /// algunos motores pausan el compositor de un WebView transparente.
 ///
 /// Importante: arranca en `about:blank`. Si cargara la home de AO3, su
@@ -86,31 +147,11 @@ class _AppWebViewHostState extends ConsumerState<AppWebViewHost> {
           ref.read(ao3RemoteDataSourceProvider).attachWebView(service);
         },
         onLoadStop: (controller, url) async {
+          if (!mounted || url?.host != 'archiveofourown.org') return;
           ref.read(webViewServiceProvider).noteExternalLoadStop(url);
-          await _syncSession();
+          await syncBrowserSession(ref.read(ao3RemoteDataSourceProvider));
         },
       ),
     );
-  }
-
-  /// Sincroniza cookies (incluida la HttpOnly cf_clearance) y User-Agent del
-  /// WebView hacia Dio, tras cada carga completa.
-  Future<void> _syncSession() async {
-    try {
-      final ds = ref.read(ao3RemoteDataSourceProvider);
-      final jar = ds.session?.cookieJar;
-      if (jar != null) {
-        await WebViewCookieSync.injectIntoDio(jar);
-      }
-      if (ds.userAgentNeedsSync) {
-        final ua = await WebViewCookieSync.getWebViewUserAgent();
-        if (ua != null && ua.isNotEmpty) {
-          await ds.setUserAgent(ua);
-        }
-      }
-    } catch (_) {
-      // Best-effort: las peticiones directas tienen su propio fallback vía
-      // este mismo WebView.
-    }
   }
 }

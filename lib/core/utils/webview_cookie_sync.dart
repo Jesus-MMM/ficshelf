@@ -22,17 +22,16 @@ class WebViewCookieSync {
   static Future<List<inapp.Cookie>> getNativeCookies() async {
     try {
       final byUrl = await inapp.CookieManager.instance().getCookies(
-            url: inapp.WebUri(ao3Origin),
-          );
+        url: inapp.WebUri(ao3Origin),
+      );
       return byUrl.where((c) => c.name.isNotEmpty).toList();
     } catch (e) {
-      dev.log('[CookieSync] Error reading native cookies: $e', name: 'ao3.debug');
+      dev.log(
+        '[CookieSync] Error reading native cookies: $e',
+        name: 'ao3.debug',
+      );
       return const [];
     }
-  }
-
-  static bool hasCfClearance(List<inapp.Cookie> cookies) {
-    return cookies.any((c) => c.name == 'cf_clearance' && (c.value?.isNotEmpty ?? false));
   }
 
   /// Copia las cookies del WebView al [CookieJar] que usa Dio, para que las
@@ -42,13 +41,18 @@ class WebViewCookieSync {
       final cookies = await getNativeCookies();
       final valid = cookies
           .where((c) => c.name.isNotEmpty && (c.value?.isNotEmpty ?? false))
-          .map((c) => Cookie(c.name, c.value!)
-            ..domain = ao3Domain
-            ..path = '/')
+          .map(
+            (c) => Cookie(c.name, c.value!)
+              ..domain = ao3Domain
+              ..path = '/',
+          )
           .toList();
       if (valid.isNotEmpty) {
         await jar.saveFromResponse(ao3Uri, valid);
-        dev.log('[CookieSync] ${valid.length} cookies -> Dio jar', name: 'ao3.debug');
+        dev.log(
+          '[CookieSync] ${valid.length} cookies -> Dio jar',
+          name: 'ao3.debug',
+        );
       }
       return valid.length;
     } catch (e) {

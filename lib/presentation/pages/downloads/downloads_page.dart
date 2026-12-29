@@ -266,6 +266,8 @@ class _DownloadTile extends ConsumerWidget {
     return switch (status) {
       DownloadStatusEntity.completed =>
         '${download.downloadedChapters} chapters · added ${TextUtils.timeAgo(download.createdAt)}',
+      DownloadStatusEntity.failed when download.failureReason != null =>
+        '${download.downloadedChapters}/${download.totalChapters} chapters saved · ${download.failureReason}',
       DownloadStatusEntity.failed =>
         download.targetLanguage == null
             ? 'Check Wi-Fi and retry. Saved chapters will be reused.'
@@ -378,7 +380,7 @@ class _ActionMenu extends ConsumerWidget {
     if (!context.mounted) return;
 
     if (result is! Success<void>) {
-      context.showSnackBar('The download could not be updated', isError: true);
+      context.showSnackBar('Check the download for details.', isError: true);
       return;
     }
     ref.invalidate(downloadsProvider);

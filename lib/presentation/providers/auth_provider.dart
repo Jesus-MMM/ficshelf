@@ -10,9 +10,10 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
   return AuthRepositoryImpl(remoteDataSource: remote, secureStorage: secure);
 });
 
-final authStateProvider = StateNotifierProvider<AuthStateNotifier, AsyncValue<UserEntity?>>((ref) {
-  return AuthStateNotifier(ref.read(authRepositoryProvider));
-});
+final authStateProvider =
+    StateNotifierProvider<AuthStateNotifier, AsyncValue<UserEntity?>>((ref) {
+      return AuthStateNotifier(ref.read(authRepositoryProvider));
+    });
 
 final isAuthenticatedProvider = Provider<bool>((ref) {
   return ref.watch(authStateProvider).valueOrNull != null;
@@ -20,11 +21,15 @@ final isAuthenticatedProvider = Provider<bool>((ref) {
 
 class AuthStateNotifier extends StateNotifier<AsyncValue<UserEntity?>> {
   final AuthRepository _authRepository;
+  Future<void>? _restoring;
+  bool _manual = false;
 
   AuthStateNotifier(this._authRepository) : super(const AsyncValue.data(null));
 
   Future<void> login(String username, String password) async {
+    _manual = true;
     state = const AsyncValue.loading();
+    await _restoring;
     final result = await _authRepository.login(username, password);
     state = result.when(
       (user) => AsyncValue.data(user),
@@ -33,17 +38,21 @@ class AuthStateNotifier extends StateNotifier<AsyncValue<UserEntity?>> {
   }
 
   Future<void> logout() async {
+    _manual = true;
+    await _restoring;
     await _authRepository.logout();
     state = const AsyncValue.data(null);
   }
 
-  /// Revalida la sesión guardada al arrancar la app.
-  ///
-  /// El usuario se escribe siempre, exista o no: sin esto, una sesión válida
-  /// tras reiniciar dejaba el estado en `null` y la app arrancaba como invitado
-  /// con la sesión ya iniciada en el datasource.
-  Future<void> checkAuth() async {
+  // Manual login/logout takes precedence over a delayed startup response.
+  Future<void> checkAuth() {
+    if (_manual) return Future.value();
+    return _restoring ??= _restore().whenComplete(() => _restoring = null);
+  }
+
+  Future<void> _restore() async {
     final result = await _authRepository.checkSavedCredentials();
+    if (!mounted || _manual) return;
     result.when(
       (user) => state = AsyncValue.data(user),
       (error) => state = const AsyncValue.data(null),

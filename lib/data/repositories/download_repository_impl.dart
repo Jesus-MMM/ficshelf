@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:io';
 
 import '../../core/errors/result.dart';
+import '../../core/errors/exceptions.dart';
 import '../../domain/entities/download_entity.dart';
 import '../../domain/repositories/download_repository.dart';
 import '../datasources/remote/ao3_remote_datasource.dart';
@@ -146,7 +147,18 @@ class DownloadRepositoryImpl implements DownloadRepository {
       return const Success(null);
     } catch (error) {
       if (active()) {
-        await box.put(id, item.copyWith(status: DownloadStatus.failed));
+        final reason = switch (error) {
+          AppException e => e.message,
+          FormatException() => 'Incomplete translation from the provider.',
+          StateError e => e.message,
+          FileSystemException() =>
+            'Could not save the download. Check storage.',
+          _ => 'Could not download this chapter. Retry to resume.',
+        };
+        await box.put(
+          id,
+          item.copyWith(status: DownloadStatus.failed, failureReason: reason),
+        );
       }
       return Failure(AppFailure('Download failed: $error'));
     } finally {
@@ -184,6 +196,7 @@ class DownloadRepositoryImpl implements DownloadRepository {
                 workTitle: d.workTitle,
                 author: d.author,
                 targetLanguage: d.targetLanguage,
+                failureReason: d.failureReason,
                 progress: d.progress,
                 status: _mapStatus(d.status),
                 filePath: d.filePath,
@@ -215,6 +228,7 @@ class DownloadRepositoryImpl implements DownloadRepository {
           workTitle: d.workTitle,
           author: d.author,
           targetLanguage: d.targetLanguage,
+          failureReason: d.failureReason,
           progress: d.progress,
           status: _mapStatus(d.status),
           filePath: d.filePath,

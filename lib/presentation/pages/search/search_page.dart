@@ -21,7 +21,8 @@ import '../../widgets/work/work_result_card.dart';
 /// con resultados (paginados, con los filtros visibles). El campo de búsqueda
 /// es siempre el foco de la pantalla.
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.catalogFilters});
+  final SearchFilters? catalogFilters;
 
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
@@ -62,6 +63,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    if (widget.catalogFilters case final filters?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(searchProvider.notifier).search('', filters: filters);
+        }
+      });
+    }
   }
 
   @override
@@ -235,13 +243,65 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(searchProvider);
+    final browsing = widget.catalogFilters != null;
+    final fandom = state.filters?.fandoms;
 
     return Scaffold(
+      appBar: browsing
+          ? AppBar(
+              title: Text(
+                state.totalResults > 0
+                    ? '${state.totalResults} works'
+                    : 'Works',
+              ),
+              actions: [
+                if (fandom != null && fandom.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => context.push(
+                      Uri(
+                        path: '/tags',
+                        queryParameters: {'fandom': fandom},
+                      ).toString(),
+                    ),
+                    icon: const Icon(Icons.local_offer_outlined),
+                    label: const Text('Tags'),
+                  ),
+                _FilterButton(onFilters: _openFilters),
+              ],
+            )
+          : null,
       body: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            _searchField,
+            if (!browsing) ...[
+              _searchField,
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: UiConstants.pagePadding,
+                  vertical: 4,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        icon: const Icon(Icons.explore_outlined),
+                        label: const Text('Fandoms'),
+                        onPressed: () => context.push('/fandoms'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        icon: const Icon(Icons.local_offer_outlined),
+                        label: const Text('Tags'),
+                        onPressed: () => context.push('/tags'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_hasActiveFilters(state))
               _ActiveFilters(filters: state.filters!, onRemove: _openFilters),
             Expanded(child: _buildBody(state)),
@@ -252,6 +312,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Widget _buildBody(SearchState state) {
+    if (state.isIdle && widget.catalogFilters != null) {
+      return const Center(child: Text('Choose filters to browse works.'));
+    }
     if (state.isIdle) return _IdleState(onSelected: _selectFromHistory);
     if (state.error != null && state.results.isEmpty) {
       return AppErrorView(

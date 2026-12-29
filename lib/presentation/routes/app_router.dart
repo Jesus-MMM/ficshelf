@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/extensions/context_extensions.dart';
-import '../pages/splash/splash_page.dart';
+
 import '../pages/login/login_page.dart';
 import '../pages/home/home_page.dart';
 import '../pages/search/search_page.dart';
+import '../pages/search/catalog_page.dart';
+import '../../data/datasources/remote/ao3_catalog.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers/search_provider.dart';
 import '../pages/story_detail/story_detail_page.dart';
 import '../pages/reader/reader_page.dart';
 import '../pages/library/library_page.dart';
@@ -26,9 +30,45 @@ final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
 /// todo y se cierran volviendo atrás, como en cualquier app de lectura.
 final appRouter = GoRouter(
   navigatorKey: _rootNavigatorKey,
-  initialLocation: '/splash',
+  initialLocation: '/home',
   routes: [
-    GoRoute(path: '/splash', builder: (context, state) => const SplashPage()),
+    GoRoute(
+      path: '/fandoms',
+      builder: (_, state) {
+        final medium = state.uri.queryParameters['medium'];
+        return CatalogPageView(
+          medium: medium != null && isMediumPath(medium) ? medium : null,
+        );
+      },
+    ),
+    GoRoute(
+      path: '/tags',
+      builder: (_, state) => CatalogPageView(
+        tags: true,
+        fandom: state.uri.queryParameters['fandom'],
+        initialType: state.uri.queryParameters['type'] == 'fandom'
+            ? CatalogType.fandom
+            : CatalogType.tag,
+      ),
+    ),
+    GoRoute(
+      path: '/catalog-works',
+      builder: (_, state) {
+        final parameters = state.uri.queryParameters;
+        final type = CatalogType.values.firstWhere(
+          (t) => t.name == parameters['type'],
+          orElse: () => CatalogType.tag,
+        );
+        final filters = type.works(
+          parameters['name'] ?? '',
+          fandom: parameters['fandom'],
+        );
+        return ProviderScope(
+          overrides: [searchProvider.overrideWith(SearchNotifier.new)],
+          child: SearchPage(catalogFilters: filters),
+        );
+      },
+    ),
     GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
     GoRoute(
       path: '/cloudflare-gate',

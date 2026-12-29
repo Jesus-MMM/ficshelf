@@ -132,6 +132,15 @@ void main() {
       );
     });
 
+    test('downloads keep wrapped text and reject missing markers', () {
+      final batch = batchOf(['First line', 'Second line']);
+      expect(batch.read('[1] Primera\nlínea [2] Segunda', strict: true),
+          ['Primera\nlínea', 'Segunda']);
+      for (final reply in ['[1] Una\nOtra', '[1] Una [1] Otra', '[1] Una [2]']) {
+        expect(() => batch.read(reply, strict: true), throwsFormatException);
+      }
+    });
+
     test('assigns by position when the provider renumbers', () {
       final batch = batchOf(['First line', 'Second line']);
 
