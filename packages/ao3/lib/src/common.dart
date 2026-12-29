@@ -11,12 +11,9 @@ Work getWorkFromBanner(dynamic work,{GuestSession? session}) {
       if (a.attributes.containsKey('rel')) {
         if (a.attributes['rel']!.contains('author')) {
           authors.add(User(a.text, load: false));
-          print(authors);
         }
       } else if (a.attributes['href']!.startsWith('/works')) {
         workName = a.text;
-        print(a.attributes['href']!);
-        print(workName);
         workId = workIdFromUrl(a.attributes['href']!);
       }
     }

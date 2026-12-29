@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kDebugMode;
 
 /// Traza a fichero (cache de la app) + stdout. Necesario porque el stdout de
 /// `flutter run` puede perder líneas largas (capítulo completo).
@@ -21,6 +22,7 @@ class Dbg {
   }
 
   static void log(String msg) {
+    if (!kDebugMode) return;
     final line = '[${DateTime.now().toIso8601String()}] $msg';
     try {
       _ensure();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/ao3_session_bootstrap.dart';
@@ -54,6 +55,17 @@ class SessionSetupNotifier extends StateNotifier<SessionSetupState> {
       return;
     }
 
+    // La autorización personal del desarrollador no se transfiere a lectores.
+    if (kReleaseMode || !const bool.fromEnvironment('AO3_PERSONAL_SETUP')) {
+      if (existing == 0) {
+        ref
+            .read(accessProvider.notifier)
+            .requireInteraction(WebViewCookieSync.ao3Origin);
+      } else {
+        await _syncSession();
+      }
+      return;
+    }
     final bootstrap = Ao3SessionBootstrap();
     state = SessionSetupState(
       SessionSetupStatus.running,

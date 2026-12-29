@@ -2,7 +2,7 @@
 
 Módulo local de `ficshelf` para acceder a Archive of Our Own (archiveofourown.org).
 
-**Origen:** copia modificada del paquete [`ao3` 0.0.33](https://pub.dev/packages/ao3/version/0.0.33) (licencia MIT, ver `LICENSE`). El commit inicial del repositorio (`b045bce`) corresponde exactamente al paquete publicado; los cambios de abajo se añadieron después.
+**Origen:** copia modificada del paquete [`ao3` 0.0.33](https://pub.dev/packages/ao3/version/0.0.33) de Kshitiz Arya ([licencia BSD de tres cláusulas](LICENSE)).
 
 **Versión:** `0.0.33+1` — `+1` indica parches locales sobre 0.0.33. **No se publica en pub.dev** (`publish_to: none`).
 

@@ -195,7 +195,6 @@ Future<String?> getPseudId(
 }
 
 void handleBookmarkErrors(Response response) {
-  print(response.data.toString());
   if (response.statusCode == 302) {
     if (response.headers['location'] == ao3AuthErrorUrl) {
       throw AuthError(

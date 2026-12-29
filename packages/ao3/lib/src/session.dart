@@ -296,7 +296,6 @@ class Session extends GuestSession {
       for (final sub in subscriptions.querySelectorAll('dt')) {
         String type = 'work';
         User? user;
-        int? series;
         int? workId;
         String? workName;
         final authors = <User>[];
@@ -313,8 +312,6 @@ class Session extends GuestSession {
             user = User(a.text, load: false);
           } else {
             type = 'series';
-            workName = a.text;
-            series = int.parse(a.attributes['href']!.split('/').last);
           }
         }
         if (type == 'work') {
@@ -325,12 +322,6 @@ class Session extends GuestSession {
         } else if (type == 'user') {
           _subscriptions!.add(user);
         }
-        //  else if (type == 'series') {
-        //    final newSeries = Series(series!, load: false);
-        //    newSeries.name = workName;
-        //    newSeries.authors = authors;
-        //    _subscriptions!.add(newSeries);
-        //  }
       }
     }
   }

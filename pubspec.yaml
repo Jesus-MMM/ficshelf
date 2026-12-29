@@ -1,7 +1,7 @@
 name: ficshelf
-description: "A fanfiction reader for Archive of Our Own"
+description: "Unofficial Android reader for Archive of Our Own with a local library, translation and offline reading."
 publish_to: 'none'
-version: 1.0.0+2
+version: 1.0.0+4
 
 environment:
   sdk: ^3.12.0

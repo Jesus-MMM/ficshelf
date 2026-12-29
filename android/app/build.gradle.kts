@@ -1,6 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val signingFile = file("${System.getProperty("user.home")}/.config/ficshelf/signing.properties")
+val releaseKeys = Properties().apply {
+    if (signingFile.exists()) signingFile.inputStream().use { load(it) }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) {
+        it.applicationId.set("io.github.jesus_mmm.ficshelf")
+    }
 }
 
 android {
@@ -23,11 +36,21 @@ android {
         multiDexEnabled = true
     }
 
+    signingConfigs {
+        create("distribution") {
+            if (signingFile.exists()) {
+                storeFile = signingFile.resolveSibling("release.p12")
+                storePassword = releaseKeys.getProperty("storePassword")
+                keyAlias = "ficshelf"
+                keyPassword = storePassword
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("distribution")
         }
     }
 }
